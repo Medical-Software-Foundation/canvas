@@ -128,6 +128,12 @@ device**. It opens on that tab when it's available.
    same way it does for a generated form. The line under the box reads "Signing as [name][,
    relationship of patient]. By signing, I agree to the consent above."
 3. A "Thank you" screen asks the signer to hand the device back.
+
+The Consents window is a normal-size window on staff screens. From the hand-off
+screen through "Thank you" it fills the screen: a frosted background hides the chart,
+and the screen sits on a large card in the middle. A tap outside the window or Escape
+never closes it; staff close it with its X. This needs a Canvas release that supports
+non-dismissible modals (1.385 or later).
 4. Staff check the signature on **Review consent** and select **Record Consent**.
 
 The consent is saved as **Written**. The plugin generates the PDF with a Signature

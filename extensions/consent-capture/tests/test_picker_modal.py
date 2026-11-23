@@ -53,6 +53,9 @@ class TestBuildPickerModal:
         assert effect.target == "default_modal"
         assert effect.content == "<html>picker</html>"
         assert effect.title == "Consents"
+        # Not dismissible: a tap outside or Escape never closes it while the signer
+        # holds the device; only the window's own close button does.
+        assert effect.dismissible is False
 
     def test_non_admin_hides_wrench(self):
         with patch(f"{MODULE}.picker_items", return_value=[]), patch(
