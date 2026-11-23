@@ -573,7 +573,7 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                 body = getattr(response, "text", "") or ""
                 log.error(
                     "ConsentApi: FHIR Consent create failed (HTTP %s, %s, %d-character "
-                    "response) for patient %s" % (status, type(exc).__name__, len(body), patient_id)
+                    "response) for patient %s" % (status, exc.__class__.__name__, len(body), patient_id)
                 )
                 return [
                     _error(
