@@ -555,3 +555,64 @@ def test_parse_hhmm_falls_back_rather_than_raising() -> None:
     assert parse_hhmm("abc", (23, 59)) == (23, 59)
     assert parse_hhmm("25:00", (23, 59)) == (23, 59)   # out of range
     assert parse_hhmm("09:99", (23, 59)) == (23, 59)
+
+
+# ---- post-visit campaign ----
+
+def test_postvisit_is_off_by_default_and_sms_only() -> None:
+    config = CampaignConfig()
+    assert config.postvisit_enabled is False
+    assert config.postvisit_channels == ["sms"]
+    assert "{{patient_first_name}}" in config.postvisit_sms_template
+    enabled, *_ = get_effective_campaign_config(config, None, "postvisit")
+    assert enabled is False
+
+
+def test_postvisit_round_trips_through_to_dict() -> None:
+    config = CampaignConfig(
+        postvisit_enabled=True,
+        postvisit_sms_template="after visit",
+        postvisit_email_template="<p>after visit</p>",
+        postvisit_channels=["sms", "email"],
+    )
+    restored = CampaignConfig.from_dict(config.to_dict())
+    assert restored.postvisit_enabled is True
+    assert restored.postvisit_sms_template == "after visit"
+    assert restored.postvisit_email_template == "<p>after visit</p>"
+    assert restored.postvisit_channels == ["sms", "email"]
+
+
+def test_postvisit_global_template_when_enabled() -> None:
+    config = CampaignConfig(postvisit_enabled=True, postvisit_sms_template="default copy")
+    enabled, channels, sms, *_ = get_effective_campaign_config(
+        config, "nt-1", "postvisit", business_line="Other Line",
+    )
+    assert enabled is True
+    assert channels == ["sms"]
+    assert sms == "default copy"
+
+
+def test_postvisit_business_line_override_replaces_sms_template() -> None:
+    config = CampaignConfig(
+        postvisit_enabled=True,
+        postvisit_sms_template="default copy",
+        business_line_overrides={
+            "Specialty Pharmacy": {
+                "postvisit_override": True,
+                "postvisit_sms_template": "default copy plus pharmacy line",
+            },
+        },
+    )
+    _, _, sms, *_ = get_effective_campaign_config(
+        config, None, "postvisit", business_line="Specialty Pharmacy",
+    )
+    assert sms == "default copy plus pharmacy line"
+
+
+def test_postvisit_note_type_opt_out_disables_it() -> None:
+    config = CampaignConfig(
+        postvisit_enabled=True,
+        note_type_reminders={"nt-1": {"note_type_id": "nt-1", "postvisit_enabled": False}},
+    )
+    enabled, *_ = get_effective_campaign_config(config, "nt-1", "postvisit")
+    assert enabled is False

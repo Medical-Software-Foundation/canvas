@@ -200,6 +200,7 @@ _CAMPAIGN_LABELS = {
     "telehealth": "Telehealth join",
     "noshow": "No-show",
     "cancellation": "Cancellation",
+    "postvisit": "After visit",
     "inbound_response": "Patient reply",
     "message_notification": "Message",
 }

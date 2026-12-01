@@ -292,6 +292,7 @@ _EMAIL_SUBJECTS = {
     "reminder": "Appointment Reminder",
     "noshow": "We Missed You",
     "cancellation": "Appointment Cancelled",
+    "postvisit": "After Your Visit",
 }
 
 
