@@ -4,7 +4,8 @@ Appointment reminders and confirmations over SMS and email, with per-business-li
 
 ## What it does
 
-- **Appointment notifications** — confirmation, reminder, cancellation, no-show, and telehealth-join messages via Twilio (SMS) and SendGrid (email). Per-note-type templates with `{{placeholder}}`s; multi-interval reminder cadence (default `[4320, 45]` = 3 days + 45 min).
+- **Appointment notifications** — confirmation, reminder, cancellation, no-show, after-visit, and telehealth-join messages via Twilio (SMS) and SendGrid (email). Per-note-type templates with `{{placeholder}}`s; multi-interval reminder cadence (default `[4320, 45]` = 3 days + 45 min).
+- **After-visit message** — sent once when an appointment is checked out (status *exited*), for visits that started within the last 24 hours, so later edits to old visits never text anyone. SMS only by default. A business-line override with `postvisit_override: true` and its own `postvisit_sms_template` gives one line extra copy (for example a pharmacy number); set it through `POST /admin/config`, since the Business Line tab edits only attribution and from-number.
 - **Per-business-line branding + routing** — `{{business_line_attribution}}` / `{{business_line}}` placeholders; per-line **attribution** override → default fallback; per-line outbound **from-number** → global fallback. A patient's business line (`Patient.business_line`) drives which branding/number is used.
 - **Two-way structured confirm** — a signature-gated Twilio inbound webhook: `Y` confirms the patient's nearest upcoming appointment when a reminder for it went out recently (see *Confirm window*), `N` opens a follow-up Task routed to a configurable team. Strict Y/N token match (no free-form), `MessageSid` replay dedup, fail-closed signature check.
 - **STOP writes back to the chart** — a patient who texts a Twilio opt-out keyword has `has_consent` cleared on the number they texted from, so the opt-out survives in Canvas and not just in Twilio's block list. `START` / `UNSTOP` / `YES` restore it.
@@ -52,7 +53,7 @@ If you need one reminder, at one interval, with one wording, Canvas's native set
 >
 > **This plugin replaces Canvas's native appointment reminders. It cannot detect them.** Native reminders are driven by the `appointmentReminders` **organization setting**, which plugins cannot read — there is no SDK model for it and no way for this plugin to warn you at runtime. If it is still set when you enable the `reminder` or `confirmation` campaign, **every patient gets two reminders**: one from Canvas, one from here.
 >
-> Installing is safe on its own — all five campaigns ship **disabled**, so nothing sends until you turn one on. The checklist below is what has to happen before that first switch.
+> Installing is safe on its own — all six campaigns ship **disabled**, so nothing sends until you turn one on. The checklist below is what has to happen before that first switch.
 
 ## Pre-install checklist
 
@@ -68,7 +69,7 @@ Work through these in order. Steps 1–3 are required before enabling any campai
 
 | Handler | Type | Role |
 | --- | --- | --- |
-| `AppointmentEventHandler` | events | Confirmation / cancellation / no-show on appointment events |
+| `AppointmentEventHandler` | events | Confirmation / cancellation / no-show / after-visit (update to exited) on appointment events |
 | `ReminderScheduler` | cron `*/5 * * * *` | Reminder + telehealth-join messages for upcoming booked appointments. Skips the appointment scan entirely on ticks where no configured interval can fire |
 | `NotificationAPI` | SimpleAPI | Admin config (role-gated), manual sends, notification history, integration health |
 | `TwilioInboundAPI` | SimpleAPI | Signature-gated inbound-SMS webhook (`POST /twilio/inbound`) — Y/N confirm/decline, STOP/START consent write-back |

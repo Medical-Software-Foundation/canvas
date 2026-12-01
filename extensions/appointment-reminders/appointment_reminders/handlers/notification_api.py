@@ -46,7 +46,7 @@ from appointment_reminders.services.history import (
 # Campaign types with stored templates behind them. Manual sends are limited to
 # these while copy is locked; there is no free-text campaign any more.
 SENDABLE_CAMPAIGNS = frozenset(
-    {"confirmation", "reminder", "telehealth", "noshow", "cancellation"}
+    {"confirmation", "reminder", "telehealth", "noshow", "cancellation", "postvisit"}
 )
 
 # Routes under this prefix configure campaigns for the whole instance, so they
@@ -1150,6 +1150,56 @@ class NotificationAPI(StaffSessionAuthMixin, SimpleAPI):
                 </div>
             </div>
 
+            <div class="campaign-card collapsed" id="postvisit_card">
+                <div class="campaign-header" onclick="toggleSettingsCard('postvisit')">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <span class="nt-expand-arrow" id="postvisit_arrow">&#9654;</span>
+                        <div class="campaign-title">After Visit (Checked Out)</div>
+                    </div>
+                    <label class="toggle" onclick="event.stopPropagation()">
+                        <input type="checkbox" id="postvisit_enabled" onchange="syncGlobalCampaignToOverrides('postvisit', this.checked)">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+                <div id="postvisit_body" class="nt-card-body" style="display:none">
+                    <p style="color:var(--text-soft);font-size:13px;margin-top:0;">Sent once when an appointment is checked out, for visits that started within the last 24 hours.</p>
+                    <div class="channel-card" id="postvisit_sms_card">
+                        <div class="channel-header">
+                            <label class="channel-toggle">
+                                <input type="checkbox" id="postvisit_channel_sms" checked onchange="toggleChannelCard('postvisit_sms_card', this.checked)">
+                                <span class="channel-check"></span>
+                                SMS
+                            </label>
+                        </div>
+                        <div class="channel-body">
+                            <div class="template-label-row">
+                                <label>Template</label>
+                                <button type="button" class="var-insert-btn" onclick="toggleVarDropdown(this)">+ Insert Field</button>
+                                <div class="var-dropdown"></div>
+                            </div>
+                            <textarea id="postvisit_sms_template" placeholder="Type / to insert a field"></textarea>
+                        </div>
+                    </div>
+                    <div class="channel-card" id="postvisit_email_card">
+                        <div class="channel-header">
+                            <label class="channel-toggle">
+                                <input type="checkbox" id="postvisit_channel_email" onchange="toggleChannelCard('postvisit_email_card', this.checked)">
+                                <span class="channel-check"></span>
+                                Email
+                            </label>
+                        </div>
+                        <div class="channel-body">
+                            <div class="template-label-row">
+                                <label>Template</label>
+                                <button type="button" class="var-insert-btn" onclick="toggleVarDropdown(this)">+ Insert Field</button>
+                                <div class="var-dropdown"></div>
+                            </div>
+                            <textarea id="postvisit_email_template" placeholder="Type / to insert a field"></textarea>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
 
         </div>
 
@@ -1679,6 +1729,11 @@ class NotificationAPI(StaffSessionAuthMixin, SimpleAPI):
             document.getElementById('cancellation_email_template').value = config.cancellation_email_template || '';
             setChannelCheckboxes('cancellation', config.cancellation_channels);
 
+            document.getElementById('postvisit_enabled').checked = config.postvisit_enabled;
+            document.getElementById('postvisit_sms_template').value = config.postvisit_sms_template || '';
+            document.getElementById('postvisit_email_template').value = config.postvisit_email_template || '';
+            setChannelCheckboxes('postvisit', config.postvisit_channels);
+
             loadIntegrationStatus();
 
             savedNoteTypeReminders = config.note_type_reminders || {};
@@ -2149,7 +2204,7 @@ class NotificationAPI(StaffSessionAuthMixin, SimpleAPI):
             updateNtMasterToggle(ntId);
         }
 
-        var ALL_CAMPAIGN_KEYS = ['confirmation', 'reminder', 'noshow', 'cancellation', 'telehealth'];
+        var ALL_CAMPAIGN_KEYS = ['confirmation', 'reminder', 'noshow', 'cancellation', 'postvisit', 'telehealth'];
 
         function getNtCampaigns(ntId) {
             // Return only campaigns that exist in the DOM for this note type
@@ -2240,7 +2295,8 @@ class NotificationAPI(StaffSessionAuthMixin, SimpleAPI):
                 {key: 'confirmation', label: 'Confirmation', hasIntervals: false},
                 {key: 'reminder', label: 'Reminders', hasIntervals: true},
                 {key: 'noshow', label: 'No-Show', hasIntervals: false},
-                {key: 'cancellation', label: 'Cancellation', hasIntervals: false}
+                {key: 'cancellation', label: 'Cancellation', hasIntervals: false},
+                {key: 'postvisit', label: 'After Visit', hasIntervals: false}
             ];
             var TELEHEALTH_CAMPAIGN = {key: 'telehealth', label: 'Join Telehealth', hasIntervals: true};
 
@@ -2391,12 +2447,13 @@ class NotificationAPI(StaffSessionAuthMixin, SimpleAPI):
                 'reminder': 'reminders_enabled',
                 'noshow': 'noshow_enabled',
                 'cancellation': 'cancellation_enabled',
+                'postvisit': 'postvisit_enabled',
                 'telehealth': 'telehealth_enabled'
             };
 
             var result = {};
             noteTypes.forEach(function(nt) {
-                var CAMPAIGNS = ['confirmation', 'reminder', 'noshow', 'cancellation'];
+                var CAMPAIGNS = ['confirmation', 'reminder', 'noshow', 'cancellation', 'postvisit'];
                 if (nt.is_telehealth) CAMPAIGNS.push('telehealth');
                 var entry = {
                     note_type_id: nt.id,
@@ -2542,7 +2599,7 @@ class NotificationAPI(StaffSessionAuthMixin, SimpleAPI):
 
         var CAMPAIGN_ENABLE_IDS = [
             'confirmation_enabled', 'reminders_enabled', 'telehealth_enabled',
-            'noshow_enabled', 'cancellation_enabled'
+            'noshow_enabled', 'cancellation_enabled', 'postvisit_enabled'
         ];
 
         function updateBroadcastWarning() {
@@ -2579,6 +2636,10 @@ class NotificationAPI(StaffSessionAuthMixin, SimpleAPI):
                 cancellation_sms_template: document.getElementById('cancellation_sms_template').value,
                 cancellation_email_template: document.getElementById('cancellation_email_template').value,
                 cancellation_channels: getChannelCheckboxes('cancellation'),
+                postvisit_enabled: document.getElementById('postvisit_enabled').checked,
+                postvisit_sms_template: document.getElementById('postvisit_sms_template').value,
+                postvisit_email_template: document.getElementById('postvisit_email_template').value,
+                postvisit_channels: getChannelCheckboxes('postvisit'),
                 telehealth_enabled: document.getElementById('telehealth_enabled').checked,
                 telehealth_sms_template: document.getElementById('telehealth_sms_template').value,
                 telehealth_email_template: document.getElementById('telehealth_email_template').value,
@@ -3123,6 +3184,7 @@ class NotificationAPI(StaffSessionAuthMixin, SimpleAPI):
                 "confirmation": (config.confirmation_sms_template, config.confirmation_email_template, config.confirmation_channels),
                 "noshow": (config.noshow_sms_template, config.noshow_email_template, config.noshow_channels),
                 "cancellation": (config.cancellation_sms_template, config.cancellation_email_template, config.cancellation_channels),
+                "postvisit": (config.postvisit_sms_template, config.postvisit_email_template, config.postvisit_channels),
                 "telehealth": (config.telehealth_sms_template, config.telehealth_email_template, config.telehealth_channels),
             }
             if campaign_type in global_map:
@@ -3778,6 +3840,7 @@ class NotificationAPI(StaffSessionAuthMixin, SimpleAPI):
                                 <option value="telehealth">Telehealth Join</option>
                                 <option value="noshow">No-Show</option>
                                 <option value="cancellation">Cancellation</option>
+                                <option value="postvisit">After Visit</option>
                             </select>
                         </div>
                         <div class="field" style="flex:0 0 auto">
@@ -3899,6 +3962,7 @@ class NotificationAPI(StaffSessionAuthMixin, SimpleAPI):
         {value: 'telehealth', label: 'Telehealth Join'},
         {value: 'noshow', label: 'No-Show'},
         {value: 'cancellation', label: 'Cancellation'},
+        {value: 'postvisit', label: 'After Visit'},
     ];
     const NOTE_CAMPAIGNS = [
         {value: 'telehealth', label: 'Telehealth Join'},
