@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -31,6 +32,9 @@ OFFICE = make_template(
     template_id="office",
     note_types=[{"unique_identifier": "type-office", "name": "Office visit"}],
     commands=[{"schema_key": "hpi"}, {"schema_key": "plan"}],
+)
+WAITING_OFFICE = make_template(
+    template_id="office", note_types=OFFICE.note_types, commands=OFFICE.commands, apply_days_before=7
 )
 
 
@@ -116,6 +120,11 @@ class TestNoteCreated:
         assert NoteCreatedTemplate(event=_event(EventType.NOTE_CREATED)).compute() == []
         templates.assert_not_called()
 
+    def test_note_started_directly_is_not_held_back(self, mocker: MagicMock, not_applied: MagicMock) -> None:
+        mocker.patch(f"{INSERTION}.NoteTemplate.objects.filter").return_value.exclude.return_value.order_by.return_value = [WAITING_OFFICE]
+        self._patch_note(mocker, _note())
+        _assert_appended(NoteCreatedTemplate(event=_event(EventType.NOTE_CREATED)).compute())
+
 
 class TestAppointmentCreated:
     @pytest.fixture(autouse=True)
@@ -133,6 +142,7 @@ class TestAppointmentCreated:
         fields = {
             "note": _note("type-appointment"),  # booked notes carry the generic Appointment type
             "note_type": SimpleNamespace(unique_identifier="type-office"),
+            "start_time": datetime.now(timezone.utc) + timedelta(days=30),
         }
         fields.update(overrides)
         return SimpleNamespace(**fields)
@@ -153,7 +163,7 @@ class TestAppointmentCreated:
         appointment = self._appointment()
         self._patch_appointment(mocker, appointment)
         assert AppointmentCreatedTemplate(event=_event(EventType.APPOINTMENT_CREATED)).compute() == ["swapped"]
-        switch.assert_called_once_with(appointment.note, "type-office", {})
+        switch.assert_called_once_with(appointment.note, "type-office", {}, visit_start=appointment.start_time)
 
     @pytest.mark.parametrize("missing", ["note", "note_type"])
     def test_schedule_events_without_note_are_skipped(
@@ -183,6 +193,24 @@ class TestAppointmentCreated:
     def test_missing_appointment(self, mocker: MagicMock, templates: MagicMock) -> None:
         self._patch_appointment(mocker, None)
         assert AppointmentCreatedTemplate(event=_event(EventType.APPOINTMENT_CREATED)).compute() == []
+
+    def test_template_that_waits_marks_a_visit_booked_further_out(
+        self, mocker: MagicMock, templates: MagicMock, not_applied: MagicMock
+    ) -> None:
+        # Marked "none" at booking; the hourly task adds it once the visit is in range.
+        templates.return_value.exclude.return_value.order_by.return_value = [WAITING_OFFICE]
+        self._patch_appointment(mocker, self._appointment())
+        [marker] = AppointmentCreatedTemplate(event=_event(EventType.APPOINTMENT_CREATED)).compute()
+        data = payload(marker)["data"]
+        assert (data["key"], data["value"]) == (APPLIED_METADATA_KEY, "none")
+
+    def test_template_that_waits_applies_to_a_visit_booked_within_range(
+        self, mocker: MagicMock, templates: MagicMock, not_applied: MagicMock
+    ) -> None:
+        templates.return_value.exclude.return_value.order_by.return_value = [WAITING_OFFICE]
+        soon = datetime.now(timezone.utc) + timedelta(days=3)
+        self._patch_appointment(mocker, self._appointment(start_time=soon))
+        _assert_appended(AppointmentCreatedTemplate(event=_event(EventType.APPOINTMENT_CREATED)).compute())
 
 
 def test_template_for_note_type_first_match_wins() -> None:

@@ -1,6 +1,6 @@
 """Persistent storage for note template definitions."""
 
-from django.db.models import BooleanField, DateTimeField, Index, JSONField, TextField
+from django.db.models import BooleanField, DateTimeField, Index, IntegerField, JSONField, TextField
 
 from canvas_sdk.v1.data.base import CustomModel
 
@@ -27,6 +27,10 @@ class NoteTemplate(CustomModel):
 
     Columns added after the first release are NULL on older rows, so readers
     treat ``show_in_menu`` NULL as True and ``note_types`` NULL as empty.
+
+    ``apply_days_before`` (templates and rules) holds a booked visit's template
+    or rule until that many days before the visit; NULL acts at booking. See
+    ``timing.py``.
     """
 
     template_id = TextField()  # public UUID used in button keys and URLs
@@ -43,6 +47,8 @@ class NoteTemplate(CustomModel):
     tags = JSONField(default=list)
     # Kind "rule" only: conditions and action, see rules.py.
     rule = JSONField(default=dict)
+    # Templates and rules: act on a booked visit this many days before it; NULL at booking.
+    apply_days_before = IntegerField(null=True, default=None)
     created_by = TextField(default="")
     updated_by = TextField(default="")
     created_at = DateTimeField(auto_now_add=True)

@@ -657,6 +657,15 @@ button.nt-copy:focus-visible {
   margin-top: 16px;
 }
 
+/* When a template or rule acts on a booked visit. */
+.nt-timing {
+  margin: 14px 0 16px;
+}
+
+.ui.form .nt-timing input.nt-days {
+  width: 5em;
+}
+
 /* Lab partners and their tests: one row per lab. */
 .nt-labs {
   display: flex;

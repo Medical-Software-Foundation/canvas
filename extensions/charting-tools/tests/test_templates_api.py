@@ -54,6 +54,7 @@ class TestValidatePayload:
             "note_types": [],
             "diagnosis_sources": [],
             "tags": [],
+            "apply_days_before": None,
             "commands": [
                 {"schema_key": "hpi", "carry_forward": True, "scribe_prompt": "onset"},
                 # prescribe has no carry-forward mapper, so the flag is dropped
@@ -78,6 +79,22 @@ class TestValidatePayload:
         fields, error = validate_payload(body)
         assert fields is None
         assert error is not None and message in error
+
+    def _timed(self, **extra: Any) -> dict:
+        return {"name": "A", "commands": [{"schema_key": "hpi"}],
+                "note_types": [{"unique_identifier": "u1", "name": "Office visit"}], **extra}
+
+    def test_days_before_the_visit_is_kept_with_note_types_only(self) -> None:
+        fields, error = validate_payload(self._timed(apply_days_before="7"))
+        assert error is None and fields is not None and fields["apply_days_before"] == 7
+        fields, error = validate_payload(self._timed(apply_days_before=7, note_types=[]))
+        assert error is None and fields is not None and fields["apply_days_before"] is None
+
+    @pytest.mark.parametrize("raw", [0, 61, "", "two", True, 2.5])
+    def test_days_before_the_visit_must_be_a_whole_number_in_range(self, raw: Any) -> None:
+        fields, error = validate_payload(self._timed(apply_days_before=raw))
+        assert fields is None
+        assert error is not None and "before the visit" in error
 
     def test_questionnaire_commands_require_a_questionnaire(self) -> None:
         fields, error = validate_payload({"name": "A", "commands": [{"schema_key": "ros"}]})
@@ -165,12 +182,14 @@ class TestUsage:
         query.return_value.first.return_value = template
         query.return_value.exclude.return_value = MagicMock(__iter__=lambda s: iter([]), exists=lambda: False)
 
-        request = make_request(self._body(show_in_menu=False), path_params={"template_id": "t1"})
+        request = make_request(self._body(show_in_menu=False, apply_days_before=5), path_params={"template_id": "t1"})
         [response] = _api(request).update_template()
 
         assert response.status_code == HTTPStatus.OK
         assert template.show_in_menu is False
         assert template.note_types == [{"unique_identifier": "u1", "name": "Office visit"}]
+        assert template.apply_days_before == 5
+        assert _body(response)["apply_days_before"] == 5
 
     def test_inactive_template_skips_conflict_check(self, admin: MagicMock, mocker: MagicMock) -> None:
         problem = mocker.patch(f"{MODULE}.note_type_problem")

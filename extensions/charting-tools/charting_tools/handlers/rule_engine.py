@@ -22,6 +22,10 @@ automatically. Automatic actions run once per note.
 
 Commands are never removed when a condition stops holding: the clinician may
 have edited them.
+
+A rule set to wait until some days before a booked visit (``timing.py``) is
+skipped on that visit's note until then; ``ScheduledApply`` runs it as the visit
+comes into range.
 """
 
 from typing import Any
@@ -35,7 +39,7 @@ from canvas_sdk.events import EventType
 from canvas_sdk.handlers.base import BaseHandler
 from canvas_sdk.v1.data.appointment import Appointment, AppointmentMetadata, AppointmentProgressStatus
 from canvas_sdk.v1.data.command import Command
-from canvas_sdk.v1.data.note import CurrentNoteStateEvent, Note, NoteMetadata
+from canvas_sdk.v1.data.note import CurrentNoteStateEvent, Note, NoteMetadata, NoteTypes
 from logger import log
 
 from charting_tools.command_catalog import CATALOG
@@ -56,6 +60,7 @@ from charting_tools.rules import (
     rule_met,
     watched_commands,
 )
+from charting_tools.timing import days_before, due
 
 RULE_MARKER_PREFIX = "charting_tools:rule:"
 CARD_STATE_TTL_SECONDS = 43200
@@ -132,6 +137,21 @@ def _notes_query() -> Any:
 
 
 
+def rule_due(rule: Any, note: Any, state: NoteState) -> bool:
+    """Whether a rule acts on the note now, given its days before the visit.
+
+    A booked visit's note can exist before its appointment can be read (its
+    type is then Canvas's generic Appointment type); a rule that waits stands
+    down until the booking event.
+    """
+    if days_before(rule) is None:
+        return True
+    appointment = state.appointment()
+    if appointment is None:
+        return bool(getattr(note, "note_type", None) != NoteTypes.APPOINTMENT)
+    return due(rule, appointment.start_time)
+
+
 def card_key(rule_id: str) -> str:
     """The Protocol Card key for a rule's suggestion."""
     return f"charting_tools_rule_{rule_id}"
@@ -155,7 +175,10 @@ class RuleEngine(BaseHandler):
         if not rules:
             return []
 
-        notes = self._notes()
+        return self.evaluate_notes(self._notes(), rules, changed)
+
+    def evaluate_notes(self, notes: list[Any], rules: list[Any], changed: str) -> list[Effect]:
+        """Act on ``rules`` for each of ``notes``, as if ``changed`` had just happened."""
         log.info(
             f"{EventType.Name(self.event.type)}: {len(rules)} rule(s) to check on {len(notes)} note(s)"
         )
@@ -167,6 +190,9 @@ class RuleEngine(BaseHandler):
     def _evaluate(self, note: Any, rules: list[Any], changed: str) -> list[Effect]:
         """Act on each rule for one note."""
         state = NoteState(note, self._pending(changed))
+        rules = [rule for rule in rules if rule_due(rule, note, state)]
+        if not rules:
+            return []
         fired = set(
             str(key)[len(RULE_MARKER_PREFIX):]
             for key in NoteMetadata.objects.filter(

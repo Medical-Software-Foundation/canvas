@@ -28,6 +28,7 @@ from charting_tools.models.note_template import NoteTemplate
 from charting_tools.note_types import template_for_note_type
 from charting_tools.questionnaires import answers_for, key_for, needs_questionnaire, resolve
 from charting_tools.settings import SCRIBE_PROMPT_METADATA_KEY, scribe_enabled
+from charting_tools.timing import due
 
 
 # Canvas's Prescribe command takes at most two indications.
@@ -289,17 +290,26 @@ NO_TEMPLATE = "none"
 
 
 def auto_apply(
-    note: Note, note_type_identifier: str, secrets: dict[str, Any], mark_untemplated: bool = False
+    note: Note,
+    note_type_identifier: str,
+    secrets: dict[str, Any],
+    mark_untemplated: bool = False,
+    visit_start: datetime | None = None,
 ) -> list[Effect]:
     """Append the template assigned to ``note_type_identifier``, once per note.
 
     ``mark_untemplated`` (at booking) marks a note whose visit type has no
     template with ``NO_TEMPLATE``, so changing the visit type to one with a
-    template later brings that template in.
+    template later brings that template in. A template set to wait until some
+    days before the visit (``visit_start``) is treated the same way until then:
+    the note is marked ``NO_TEMPLATE`` and the scheduled task adds it.
     """
     # Only note templates carry note types (a NULL kind is a template saved before kinds).
     templates = NoteTemplate.objects.filter(active=True).exclude(kind__in=NON_TEMPLATE_KINDS).order_by("name")
     template = template_for_note_type(templates, note_type_identifier)
+    if template is not None and not due(template, visit_start):
+        log.info(f"Template {template.template_id} waits until closer to the visit on note {note.id}")
+        template = None
     if template is None and not mark_untemplated:
         return []
     if NoteMetadata.objects.filter(note_id=note.dbid, key=APPLIED_METADATA_KEY).exists():

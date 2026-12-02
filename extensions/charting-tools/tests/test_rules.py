@@ -150,6 +150,17 @@ def test_rule_payload_holds_its_own_commands() -> None:
     assert error == "Action 1: add at least one command"
 
 
+def test_rule_keeps_its_days_before_the_visit() -> None:
+    rule = {"conditions": [OFFICE_TYPE], "action": {"mode": "suggest"}}
+    body = {"kind": "rule", "name": "Office visit prep", "rule": rule, "commands": [{"schema_key": "plan"}]}
+    fields, error = validate_payload({**body, "apply_days_before": 14})
+    assert error is None and fields is not None and fields["apply_days_before"] == 14
+    fields, error = validate_payload(body)
+    assert error is None and fields is not None and fields["apply_days_before"] is None
+    _, error = validate_payload({**body, "apply_days_before": 90})
+    assert error == "Days before the visit must be a whole number from 1 to 60"
+
+
 def test_rule_actions_parse_update_and_delete() -> None:
     rule = {
         "conditions": [{"type": "score", "questionnaire": PHQ2, "op": ">=", "value": 3}],
@@ -620,6 +631,51 @@ def _state_with(mocker: MagicMock, appointment_type: str | None, note_type: str 
     note = SimpleNamespace(id=NOTE_ID, dbid=1, patient_id=7,
                            note_type_version=SimpleNamespace(unique_identifier=note_type) if note_type else None)
     return NoteState(note)
+
+
+def _visit_in(days: int) -> SimpleNamespace:
+    from datetime import datetime, timedelta, timezone
+
+    return SimpleNamespace(start_time=datetime.now(timezone.utc) + timedelta(days=days))
+
+
+def test_rule_that_acts_at_booking_never_waits() -> None:
+    from charting_tools.handlers.rule_engine import rule_due
+
+    state = SimpleNamespace(appointment=MagicMock(side_effect=AssertionError("no visit lookup needed")))
+    assert rule_due(make_template(kind="rule"), SimpleNamespace(), state)
+
+
+def test_rule_that_waits_acts_once_the_visit_is_in_range() -> None:
+    from charting_tools.handlers.rule_engine import rule_due
+
+    rule = make_template(kind="rule", apply_days_before=7)
+    assert rule_due(rule, SimpleNamespace(), SimpleNamespace(appointment=lambda: _visit_in(2)))
+    assert not rule_due(rule, SimpleNamespace(), SimpleNamespace(appointment=lambda: _visit_in(30)))
+
+
+def test_rule_that_waits_stands_down_on_a_booked_note_without_a_readable_visit() -> None:
+    from canvas_sdk.v1.data.note import NoteTypes
+
+    from charting_tools.handlers.rule_engine import rule_due
+
+    rule = make_template(kind="rule", apply_days_before=7)
+    no_visit = SimpleNamespace(appointment=lambda: None)
+    assert not rule_due(rule, SimpleNamespace(note_type=NoteTypes.APPOINTMENT), no_visit)
+    assert rule_due(rule, SimpleNamespace(note_type=NoteTypes.OFFICE), no_visit)
+
+
+def test_engine_skips_a_waiting_rule_until_the_visit_is_in_range(engine: dict, mocker: MagicMock) -> None:
+    rule = _rule("insert")
+    rule.apply_days_before = 7
+    engine["rule"] = rule
+    visit = mocker.patch("charting_tools.rules.Appointment.objects.select_related")
+    latest = visit.return_value.filter.return_value.order_by.return_value.first
+    latest.return_value = _visit_in(30)
+    assert RuleEngine(event=_event()).compute() == []
+    latest.return_value = _visit_in(3)
+    effects = RuleEngine(event=_event()).compute()
+    assert [e.type for e in effects] == [EffectType.BATCH_ORIGINATE_COMMANDS, EffectType.UPSERT_NOTE_METADATA]
 
 
 def test_booked_note_counts_as_its_appointments_type(mocker: MagicMock) -> None:

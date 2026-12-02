@@ -189,7 +189,8 @@
           var first = !data;
           post(CATALOG_URL)
             .then(function (r) {
-              // The note is no longer open (or the panel's token has run out): hide.
+              // The note is no longer open, or the token no longer holds (its Assess was
+              // entered in error, or the note was locked since it was signed): hide.
               if (r.status === 409 || r.status === 401) { closePanel(); return null; }
               return r.ok ? r.json() : null;
             })

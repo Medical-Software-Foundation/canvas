@@ -29,6 +29,7 @@ from canvas_sdk.v1.data.team import Team
 from charting_tools.command_forms import dme_product_ref, lab_variants
 from charting_tools.kinds import KINDS, RULE, kind_of
 from charting_tools.note_types import note_type_options
+from charting_tools.timing import days_before
 
 EXPORT_FORMAT = "charting_tools.export"
 EXPORT_VERSION = 1
@@ -46,6 +47,7 @@ EXPORT_FIELDS = (
     "diagnosis_match_codes",
     "tags",
     "rule",
+    "apply_days_before",
     "commands",
 )
 
@@ -66,6 +68,7 @@ def export_item(row: Any) -> dict[str, Any]:
         "diagnosis_match_codes": row.diagnosis_match_codes or [],
         "tags": row.tags or [],
         "rule": row.rule if kind_of(row) == RULE else None,
+        "apply_days_before": days_before(row),
         "commands": row.commands or [],
     }
 

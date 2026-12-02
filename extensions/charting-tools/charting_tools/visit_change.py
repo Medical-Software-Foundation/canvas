@@ -20,7 +20,7 @@ there is no telling which of their commands came from the template.
 """
 
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from canvas_sdk.effects import Effect
@@ -43,6 +43,7 @@ from charting_tools.models.note_template import NoteTemplate
 from charting_tools.note_states import OPEN_NOTE_STATES
 from charting_tools.note_types import template_for_note_type
 from charting_tools.questionnaires import needs_questionnaire
+from charting_tools.timing import due
 
 
 # A command saved within this long of being inserted counts as unchanged:
@@ -98,14 +99,25 @@ def unchanged(row: Any) -> bool:
     return bool(row.modified - row.created <= UNCHANGED_TOLERANCE)
 
 
-def switch_template(note: Note, note_type_identifier: str, secrets: dict[str, Any]) -> list[Effect]:
-    """Bring a note whose template was applied automatically in line with a new visit type."""
+def switch_template(
+    note: Note, note_type_identifier: str, secrets: dict[str, Any], visit_start: datetime | None = None
+) -> list[Effect]:
+    """Bring a note whose template was applied automatically in line with a new visit type.
+
+    A new visit type whose template waits until some days before the visit
+    (``visit_start``) counts as having no template until then; the scheduled
+    task adds it.
+    """
     marker = NoteMetadata.objects.filter(note_id=note.dbid, key=APPLIED_METADATA_KEY).first()
     if marker is None:
         return []
     # Only note templates carry note types (a NULL kind is a template saved before kinds).
     templates = NoteTemplate.objects.filter(active=True).exclude(kind__in=NON_TEMPLATE_KINDS).order_by("name")
     template = template_for_note_type(templates, note_type_identifier)
+    # A template already on the note stays, even if the visit has since moved
+    # further out than its days before.
+    if template is not None and marker.value != template.template_id and not due(template, visit_start):
+        template = None
     wanted = template.template_id if template is not None else NO_TEMPLATE
     if marker.value == wanted:
         return []

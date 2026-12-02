@@ -970,6 +970,34 @@
     ]);
   }
 
+  // When a template is added to, or a rule runs on, a booked visit: at booking,
+  // or a number of days before the visit (so it gets the questionnaire versions
+  // current then).
+  function timingField(lead, hint) {
+    var days = current.apply_days_before;
+    var waiting = days !== null && days !== undefined;
+    var choice = selectInput([{ value: "before", label: "a number of days before the visit" }],
+      waiting ? "before" : "", function (v) {
+        current.apply_days_before = v === "before" ? (current.lastDaysBefore || 7) : null;
+        renderEditor();
+      }, "when the visit is booked");
+    var parts = [el("span", { text: lead }), choice];
+    if (waiting) {
+      var number = el("input", { type: "number", min: "1", max: "60", step: "1", className: "nt-days",
+        value: days === "" ? "" : String(days) });
+      number.addEventListener("input", function () {
+        var n = parseInt(number.value, 10);
+        current.apply_days_before = isNaN(n) ? "" : n;
+        if (!isNaN(n)) current.lastDaysBefore = n;
+      });
+      parts.push(number, el("span", { text: "days before" }));
+    }
+    return el("div", { className: "nt-timing" }, [
+      el("div", { className: "nt-inline nt-when" }, parts),
+      el("div", { className: "nt-hint", text: hint })
+    ]);
+  }
+
   function usageSection() {
     var tiles = [
       choiceTile("When they type \"/\"", "Pick it from the / menu while writing a note.",
@@ -986,11 +1014,15 @@
           renderEditor();
         }));
       if (autoOn) extra = noteTypeOptions.length
-        ? noteTypePicker(current.note_types = current.note_types || [], noteTypeOwners(),
-            "Added once per note, when a visit of the type is booked or someone starts a note of the type.")
+        ? el("div", {}, [
+            noteTypePicker(current.note_types = current.note_types || [], noteTypeOwners(),
+              "Added once per note: to a booked visit of the type, and when someone starts a note of the type."),
+            timingField("For a booked visit, add it",
+              "Waiting picks up questionnaire versions updated after booking. A visit booked closer than that gets it at booking. Notes started directly get it right away.")
+          ])
         : el("div", { className: "ui message", text: "There are no note types to choose from." });
     } else {
-      tiles.push(choiceTile("On Assess and Diagnose", "Listed in a panel on those commands, matched to the diagnosis.",
+      tiles.push(choiceTile("On Assess", "Listed in a panel on Assess commands, matched to the diagnosis.",
         !!current.show_in_panel, function (on) { current.show_in_panel = on; renderEditor(); }));
     }
     return el("div", { className: "nt-usage" }, [
@@ -1261,6 +1293,8 @@
       el("h4", { className: "ui dividing header", text: "When" }),
       el("div", { className: "nt-inline nt-when" }, [el("span", { text: "Run this rule when" }), match]),
       el("div", { className: "nt-hint", text: "Checked when the note is created or its visit is booked, and again whenever the note's questionnaires, diagnoses, or metadata, or the patient's conditions, change." }),
+      timingField("On a booked visit, start checking it",
+        "Until then, the rule is skipped on that visit's note. A visit booked closer than that is checked at booking."),
       el("div", { className: "nt-commands nt-conditions" }, rule.conditions.reduce(function (rows, c, i) {
         // "and" / "or" between conditions, following the all/any choice above.
         if (i) rows.push(el("div", { className: "nt-join", text: rule.match === "any" ? "or" : "and" }));
@@ -1481,7 +1515,8 @@
         return a.type === "add" ? { type: "add", mode: a.mode, commands: commandPayload(a.commands) }
           : { type: a.type, target: a.target || {}, fields: a.fields || {}, answers: a.answers || {} };
       });
-      return { kind: "rule", name: (current.name || "").trim(), active: current.active !== false, rule: rule };
+      return { kind: "rule", name: (current.name || "").trim(), active: current.active !== false, rule: rule,
+        apply_days_before: daysBeforePayload() };
     }
     return {
       kind: current.kind,
@@ -1492,8 +1527,14 @@
       note_types: current.note_types || [],
       diagnosis_sources: current.diagnosis_sources || [],
       tags: current.tags || [],
+      apply_days_before: current.kind === "template" ? daysBeforePayload() : null,
       commands: commandPayload()
     };
+  }
+
+  function daysBeforePayload() {
+    var days = current.apply_days_before;
+    return days === null || days === undefined ? null : days;
   }
 
   function commandPayload(list) {

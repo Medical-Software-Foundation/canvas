@@ -34,7 +34,8 @@ class AppointmentCreatedTemplate(BaseHandler):
     """On APPOINTMENT_CREATED, appends the template assigned to the appointment's note type.
 
     Booking gives the note Canvas's generic Appointment note type until check-in,
-    so the match is on the appointment's own note type. A reschedule creates a new
+    so the match is on the appointment's own note type. A template set to wait
+    until some days before the visit is added then, by ``ScheduledApply``. A reschedule creates a new
     appointment on the same note: if its note type has a different template, the
     note's template is swapped (see ``visit_change``); otherwise nothing changes.
     """
@@ -48,9 +49,10 @@ class AppointmentCreatedTemplate(BaseHandler):
             return []
         note = appointment.note
         identifier = str(appointment.note_type.unique_identifier)
+        start = appointment.start_time
         if NoteMetadata.objects.filter(note_id=note.dbid, key=APPLIED_METADATA_KEY).exists():
-            return switch_template(note, identifier, self.secrets)
-        return auto_apply(note, identifier, self.secrets, mark_untemplated=True)
+            return switch_template(note, identifier, self.secrets, visit_start=start)
+        return auto_apply(note, identifier, self.secrets, mark_untemplated=True, visit_start=start)
 
 
 class AppointmentUpdatedTemplate(BaseHandler):
@@ -78,4 +80,9 @@ class AppointmentUpdatedTemplate(BaseHandler):
         )
         if str(latest) != str(appointment.id):
             return []
-        return switch_template(appointment.note, str(appointment.note_type.unique_identifier), self.secrets)
+        return switch_template(
+            appointment.note,
+            str(appointment.note_type.unique_identifier),
+            self.secrets,
+            visit_start=appointment.start_time,
+        )

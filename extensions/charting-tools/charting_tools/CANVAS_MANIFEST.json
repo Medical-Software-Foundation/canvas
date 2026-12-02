@@ -1,8 +1,8 @@
 {
     "sdk_version": "0.254.0",
-    "plugin_version": "0.18.0",
+    "plugin_version": "0.21.0",
     "name": "charting_tools",
-    "description": "Admins build note templates, quickpicks, and order sets from pre-filled commands. Templates appear in the note body \"/\" menu and insert automatically for chosen note types; quickpicks and order sets appear in the \"/\" menu and in a panel on Assess and Diagnose commands, matched to the charted ICD-10.",
+    "description": "Admins build note templates, quickpicks, and order sets from pre-filled commands. Templates appear in the note body \"/\" menu and insert automatically for chosen note types; quickpicks and order sets appear in the \"/\" menu and in a panel on Assess commands, matched to the charted ICD-10.",
     "components": {
         "handlers": [
             {
@@ -68,6 +68,30 @@
                 }
             },
             {
+                "class": "charting_tools.handlers.scheduled_apply:ScheduledApply",
+                "description": "Hourly: adds note templates and runs rules set to wait until some days before a booked visit, as visits come into range.",
+                "data_access": {
+                    "event": "CRON",
+                    "read": [
+                        "canvas_sdk.v1.data.note.Note",
+                        "canvas_sdk.v1.data.note.NoteType",
+                        "canvas_sdk.v1.data.questionnaire.Questionnaire",
+                        "canvas_sdk.v1.data.command.Command",
+                        "canvas_sdk.v1.data.condition.Condition",
+                        "canvas_sdk.v1.data.reason_for_visit.ReasonForVisitSettingCoding",
+                        "canvas_sdk.v1.data.staff.Staff",
+                        "canvas_sdk.v1.data.note.NoteMetadata",
+                        "canvas_sdk.v1.data.appointment.Appointment",
+                        "canvas_sdk.v1.data.command.CommandMetadata",
+                        "canvas_sdk.v1.data.note.CurrentNoteStateEvent",
+                        "canvas_sdk.v1.data.lab.LabPartner",
+                        "canvas_sdk.v1.data.patient.PatientMetadata",
+                        "canvas_sdk.v1.data.appointment.AppointmentMetadata"
+                    ],
+                    "write": []
+                }
+            },
+            {
                 "class": "charting_tools.handlers.appointment_created:AppointmentUpdatedTemplate",
                 "description": "Swaps a visit note's template when the appointment's visit type is changed: keeps shared commands, removes the old template's unchanged uncommitted commands, and adds the new template's.",
                 "data_access": {
@@ -113,29 +137,6 @@
                 "data_access": {
                     "event": "",
                     "read": [
-                        "canvas_sdk.v1.data.command.Command"
-                    ],
-                    "write": []
-                }
-            },
-            {
-                "class": "charting_tools.handlers.command_panel:DiagnosePanel",
-                "description": "Attaches the quickpick and order-set panel to Diagnose commands, and re-signs it just before commit.",
-                "data_access": {
-                    "event": "",
-                    "read": [
-                        "canvas_sdk.v1.data.command.Command"
-                    ],
-                    "write": []
-                }
-            },
-            {
-                "class": "charting_tools.handlers.command_panel:NoteOpenedPanels",
-                "description": "Re-signs the panel on a note's staged Assess and Diagnose commands when the note is opened, so an untouched command's panel keeps working.",
-                "data_access": {
-                    "event": "NOTE_OPENED",
-                    "read": [
-                        "canvas_sdk.v1.data.note.Note",
                         "canvas_sdk.v1.data.command.Command"
                     ],
                     "write": []

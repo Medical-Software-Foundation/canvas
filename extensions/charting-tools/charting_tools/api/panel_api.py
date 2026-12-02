@@ -5,9 +5,17 @@ so each call carries the token signed when the panel was attached. Every call
 is a POST whose body is a JSON object holding the token and the call's
 parameters, sent as text/plain so the browser makes it without a CORS preflight
 and the token stays out of URLs and access logs. The note is always read from
-the verified token, never from the request, and a token stops working once the
-Assess or Diagnose it was signed for is entered in error. Every call is refused
-once the note is no longer open, and the panel then hides itself.
+the verified token, never from the request. A token works while the Assess it
+was signed for is live (not entered in error) and its note has stayed open
+since the token was signed; a note locked, deleted, or canceled since then ends
+it, even once the note is open again. Every call is refused once the note is no
+longer open, and the panel then hides itself.
+
+The calls run as the plugin, not as the person who clicked: a token is shared by
+everyone who can see the note, so the clicking user's own permissions aren't
+checked, and Canvas records the plugin's system user as the originator of what
+it stages. Nothing is committed or sent; the person who commits a staged order
+is the one accountable for it.
 
 - ``POST /panel/catalog``: the note's charted conditions, and the active
   quickpicks and order sets shown in the panel. Each item says which of those
@@ -29,6 +37,7 @@ Image, Refer, Prescribe, and the other orders (KOALA-7603). Orders also get
 their indications from the panel, since a plugin-made link doesn't fill them.
 """
 
+from datetime import datetime, timezone
 from http import HTTPStatus
 from typing import Any
 from uuid import uuid4
@@ -41,7 +50,7 @@ from canvas_sdk.commands import PlanCommand
 from canvas_sdk.v1.data.assessment import Assessment
 from canvas_sdk.v1.data.condition import ConditionCoding
 from canvas_sdk.v1.data.command import Command
-from canvas_sdk.v1.data.note import Note
+from canvas_sdk.v1.data.note import Note, NoteStateChangeEvent
 from logger import log
 
 from charting_tools.command_catalog import CATALOG
@@ -59,10 +68,10 @@ from charting_tools.labs import preferred_lab_partner_id
 from charting_tools.kinds import ASSESSMENT, KIND_LABELS, ORDER_SET, QUICKPICK, kind_of
 from charting_tools.models.note_template import NoteTemplate
 from charting_tools.note_conditions import added_quickpicks, command_icd10, note_diagnoses
-from charting_tools.note_states import note_is_open
+from charting_tools.note_states import OPEN_NOTE_STATES, note_is_open
 from charting_tools.panel import PANEL_PREFIX, charted_code_cache_key
 from charting_tools.settings import panel_signing_key
-from charting_tools.tokens import verify_token
+from charting_tools.tokens import issued_at, verify_token
 
 # How the panel groups quickpicks, in the order a note reads.
 ORDER_GROUPS = [
@@ -102,7 +111,7 @@ class PanelAPI(SimpleAPI):
     PREFIX = PANEL_PREFIX
 
     def authenticate(self, credentials: Credentials) -> bool:
-        # Each route checks the signed token in its query string instead; the
+        # Each route checks the signed token in its JSON body instead; the
         # frame has no session to authenticate here.
         return True
 
@@ -115,15 +124,22 @@ class PanelAPI(SimpleAPI):
         return body if isinstance(body, dict) else {}
 
     def _verified(self) -> tuple[str, str] | None:
-        """The token's note and command, while that command is still on the note.
+        """The token's note and command, while the token still holds.
 
         The command may be committed: its panel stays while the note is open.
+        The token's expiry isn't enforced. The token is saved in the command's
+        panel, which Canvas won't change after commit, so an Assess left
+        untouched, or committed, would otherwise keep a dead panel. Instead a
+        token ends when its command is entered in error or gone, or when its
+        note has left open charting (locked, deleted, canceled) since the token
+        was signed, so a note unlocked for an amendment or restored doesn't
+        bring old tokens back.
         """
         token = str(self._params().get("token") or "")
         key = panel_signing_key(self.secrets)
         if not token or not key:
             return None
-        verified = verify_token(token, key)
+        verified = verify_token(token, key, allow_expired=True)
         if verified is None:
             return None
         note_uuid, origin_command_uuid = verified
@@ -132,7 +148,16 @@ class PanelAPI(SimpleAPI):
             .exclude(state="entered_in_error")
             .exists()
         )
-        return verified if live else None
+        if not live:
+            return None
+        closed_since = (
+            NoteStateChangeEvent.objects.filter(
+                note__id=note_uuid, created__gt=datetime.fromtimestamp(issued_at(token), tz=timezone.utc)
+            )
+            .exclude(state__in=OPEN_NOTE_STATES)
+            .exists()
+        )
+        return None if closed_since else verified
 
     def _charted(self, origin_command_uuid: str) -> str:
         """The ICD-10 code the panel's Assess or Diagnose is charting.

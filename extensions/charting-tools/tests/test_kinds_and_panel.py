@@ -10,10 +10,10 @@ from canvas_sdk.events import EventType
 from charting_tools.api.panel_api import PanelAPI
 from charting_tools.api.templates_api import match_codes, validate_payload
 from charting_tools.diagnoses import clean_sources, matches
-from charting_tools.handlers.command_panel import AssessPanel, DiagnosePanel
+from charting_tools.handlers.command_panel import AssessPanel
 from charting_tools.kinds import allows_command
 from charting_tools.panel import find_icd10
-from charting_tools.tokens import sign_token, verify_token
+from charting_tools.tokens import issued_at, sign_token, verify_token
 from charting_tools.umls import UmlsError
 from tests.conftest import make_template, payload
 
@@ -63,7 +63,7 @@ def test_order_set_rules_and_template_only_fields() -> None:
     assert fields["diagnosis_sources"] == [{"code": "N18", "display": "", "include_children": True}]
 
     _, error = validate_payload(_body(kind="order_set", show_in_menu=False, show_in_panel=False))
-    assert error == 'Turn on at least one place it shows up: the "/" menu, or Assess and Diagnose'
+    assert error == 'Turn on at least one place it shows up: the "/" menu, or Assess'
 
 
 def test_templates_ignore_panel_and_diagnoses() -> None:
@@ -150,8 +150,8 @@ def test_find_icd10_shapes() -> None:
 
 
 def test_panel_attached_once_and_code_stored(cache: MagicMock) -> None:
-    event = _command_event(EventType.DIAGNOSE_COMMAND__POST_ORIGINATE, {"diagnose": {"icd10_code": "E11.9"}})
-    effects = DiagnosePanel(event=event, secrets=SECRETS).compute()
+    fields = {"condition": {"extra": {"coding": [{"system": "ICD-10", "code": "E11.9"}]}}}
+    effects = AssessPanel(event=_command_event(EventType.ASSESS_COMMAND__POST_ORIGINATE, fields), secrets=SECRETS).compute()
     assert [e.type for e in effects] == [EffectType.SET_COMMAND_CUSTOM_HTML]
     html = payload(effects[0])["data"]["custom_html"]
     base, token = html.split("|", 1)
@@ -159,7 +159,7 @@ def test_panel_attached_once_and_code_stored(cache: MagicMock) -> None:
     assert verify_token(token, "secret") == (NOTE_ID, COMMAND_ID)
     assert cache.store[f"charting_tools_icd10:{COMMAND_ID}"] == "E11.9"
 
-    again = DiagnosePanel(event=_command_event(EventType.DIAGNOSE_COMMAND__POST_UPDATE), secrets=SECRETS).compute()
+    again = AssessPanel(event=_command_event(EventType.ASSESS_COMMAND__POST_UPDATE), secrets=SECRETS).compute()
     assert again == []
 
 
@@ -244,6 +244,9 @@ def _panel_api(mocker: MagicMock, token: str | None, extra: dict | None = None, 
     # The command the token was signed for is still being charted, on an open note.
     live = mocker.patch("charting_tools.api.panel_api.Command.objects.filter")
     live.return_value.exclude.return_value.exists.return_value = True
+    # Its note hasn't been locked, deleted, or canceled since the token was signed.
+    closed = mocker.patch("charting_tools.api.panel_api.NoteStateChangeEvent.objects.filter")
+    closed.return_value.exclude.return_value.exists.return_value = False
     mocker.patch("charting_tools.api.panel_api.note_is_open", return_value=True)
     # No preferred lab unless a test sets one.
     mocker.patch("charting_tools.api.panel_api.preferred_lab_partner_id", return_value=None)
@@ -580,63 +583,46 @@ def test_token_keeps_working_after_commit_but_not_once_entered_in_error(mocker: 
     assert "state" not in kwargs  # committed is fine; the note being open is what counts
 
 
-def test_expired_token_is_refused(mocker: MagicMock) -> None:
+def test_expired_token_keeps_working_while_its_note_stays_open(mocker: MagicMock) -> None:
     import time
+    from datetime import datetime, timezone
 
-    expired = sign_token(NOTE_ID, COMMAND_ID, "secret", 4 * 3600, now=time.time() - 5 * 3600)
+    from charting_tools.note_states import OPEN_NOTE_STATES
+
+    signed = int(time.time()) - 5 * 3600
+    api = _panel_api(mocker, sign_token(NOTE_ID, COMMAND_ID, "secret", now=signed))
+    closed = mocker.patch("charting_tools.api.panel_api.NoteStateChangeEvent.objects.filter")
+    closed.return_value.exclude.return_value.exists.return_value = False
+    assert api._verified() == (NOTE_ID, COMMAND_ID)
+    closed.assert_called_once_with(note__id=NOTE_ID, created__gt=datetime.fromtimestamp(signed, tz=timezone.utc))
+    closed.return_value.exclude.assert_called_once_with(state__in=OPEN_NOTE_STATES)
+
+
+def test_token_ends_once_its_note_left_open_charting_after_signing(mocker: MagicMock) -> None:
+    # Locked, deleted, or canceled since the token was signed: reopening the note doesn't bring it back.
+    api = _panel_api(mocker, sign_token(NOTE_ID, COMMAND_ID, "secret", 600), {"command": "plan"})
+    closed = mocker.patch("charting_tools.api.panel_api.NoteStateChangeEvent.objects.filter")
+    closed.return_value.exclude.return_value.exists.return_value = True
     _patch_panel_note(mocker, _note_with_body())
-    [response] = _panel_api(mocker, expired, {"command": "plan"}).quick_add()
+    [response] = api.quick_add()
     assert response.status_code == 401
 
 
-class TestNoteOpenedPanels:
-    H = "charting_tools.handlers.command_panel"
+def test_expiry_is_enforced_unless_allowed() -> None:
+    import time
 
-    def _run(self, mocker: MagicMock, cache: MagicMock, commands: list, *, open_note: bool = True,
-             secrets: dict | None = None) -> tuple[list, MagicMock]:
-        from charting_tools.handlers.command_panel import NoteOpenedPanels
+    signed = int(time.time()) - 5 * 3600
+    expired = sign_token(NOTE_ID, COMMAND_ID, "secret", now=signed)
+    assert verify_token(expired, "secret") is None
+    assert verify_token(expired, "secret", allow_expired=True) == (NOTE_ID, COMMAND_ID)
+    assert issued_at(expired) == signed
 
-        mocker.patch(f"{self.H}.Note.objects.filter").return_value.values_list.return_value.first.return_value = 7
-        mocker.patch(f"{self.H}.note_is_open", return_value=open_note)
-        mocker.patch(f"{self.H}.panel_kinds", return_value=["quickpick"])
-        query = mocker.patch(f"{self.H}.Command.objects.filter")
-        query.return_value.order_by.return_value.values_list.return_value = commands
-        event = SimpleNamespace(type=EventType.NOTE_OPENED, name="NOTE_OPENED",
-                                context={"note": {"id": NOTE_ID}, "user": {"id": "staff1"}},
-                                target=SimpleNamespace(id="patient1"))
-        return NoteOpenedPanels(event=event, secrets=SECRETS if secrets is None else secrets).compute(), query
 
-    def test_each_staged_assess_and_diagnose_gets_a_fresh_token(self, mocker: MagicMock, cache: MagicMock) -> None:
-        other = "e" * 32
-        effects, query = self._run(mocker, cache, [(COMMAND_ID, "assess"), (other, "diagnose")])
-        assert [e.type for e in effects] == [EffectType.SET_COMMAND_CUSTOM_HTML] * 2
-        from uuid import UUID
-
-        assert [UUID(payload(e)["data"]["command_id"]).hex for e in effects] == [UUID(COMMAND_ID).hex, other]
-        for effect, command_id in zip(effects, [COMMAND_ID, other]):
-            token = payload(effect)["data"]["custom_html"].split("|", 1)[1]
-            assert verify_token(token, "secret") == (NOTE_ID, command_id)
-        assert query.call_args.kwargs == {
-            "note_id": 7,
-            "schema_key__in": ["assess", "diagnose"],
-            "state": "staged",
-            "committer__isnull": True,
-            "entered_in_error__isnull": True,
-        }
-        assert cache.store[f"charting_tools_panel:{COMMAND_ID}"] == "1"
-
-    def test_closed_note_is_left_alone(self, mocker: MagicMock, cache: MagicMock) -> None:
-        effects, query = self._run(mocker, cache, [(COMMAND_ID, "assess")], open_note=False)
-        assert effects == []
-        query.assert_not_called()
-
-    def test_needs_both_settings(self, mocker: MagicMock, cache: MagicMock) -> None:
-        effects, _ = self._run(mocker, cache, [(COMMAND_ID, "assess")], secrets={"PANEL_TOKEN_SIGNING_KEY": "secret"})
-        assert effects == []
-
-    def test_note_with_no_panel_commands(self, mocker: MagicMock, cache: MagicMock) -> None:
-        effects, _ = self._run(mocker, cache, [])
-        assert effects == []
+def test_allowing_expiry_still_checks_the_signature() -> None:
+    token = sign_token(NOTE_ID, COMMAND_ID, "secret", 600)
+    body, signature = token.rsplit(".", 1)
+    assert verify_token(body.replace(COMMAND_ID, "f" * 32) + "." + signature, "secret", allow_expired=True) is None
+    assert verify_token(token, "another-secret", allow_expired=True) is None
 
 
 def test_catalog_refuses_a_closed_note(mocker: MagicMock) -> None:
@@ -661,9 +647,12 @@ def test_closed_notes_get_nothing_added(mocker: MagicMock, route: str) -> None:
 def test_panel_token_lasts_four_hours_and_is_refreshed_before(cache: MagicMock) -> None:
     from charting_tools.handlers import command_panel
 
-    assert command_panel.TOKEN_TTL_SECONDS == 4 * 3600
+    from charting_tools.tokens import DEFAULT_TTL_SECONDS
+
+    # The panel routes read a token's signing time back from its expiry, so the two must agree.
+    assert command_panel.TOKEN_TTL_SECONDS == DEFAULT_TTL_SECONDS == 4 * 3600
     assert command_panel.PANEL_REFRESH_SECONDS < command_panel.TOKEN_TTL_SECONDS
-    effects = DiagnosePanel(event=_command_event(EventType.DIAGNOSE_COMMAND__POST_ORIGINATE), secrets=SECRETS).compute()
+    effects = AssessPanel(event=_command_event(EventType.ASSESS_COMMAND__POST_ORIGINATE), secrets=SECRETS).compute()
     token = payload(effects[0])["data"]["custom_html"].split("|", 1)[1]
     expiry = int(token.rsplit(".", 1)[0].rsplit("|", 1)[1])
     import time

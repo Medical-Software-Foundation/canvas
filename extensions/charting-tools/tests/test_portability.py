@@ -67,6 +67,14 @@ def test_export_keeps_expanded_codes_and_full_rules() -> None:
     assert by_name["CMP"]["rule"] is None
 
 
+def test_export_carries_days_before_the_visit() -> None:
+    waiting = make_template(template_id="t1", name="Annual", note_types=[{"unique_identifier": "u1"}], apply_days_before=7)
+    doc = export_document([waiting, make_template(template_id="t2", name="Plain")], "2026-10-12T00:00:00Z")
+    by_name = {i["name"]: i for i in doc["items"]}
+    assert by_name["Annual"]["apply_days_before"] == 7
+    assert by_name["Plain"]["apply_days_before"] is None
+
+
 @pytest.mark.parametrize(
     ("raw", "message"),
     [({"format": "other"}, "isn't a Charting Admin export"),
@@ -176,6 +184,22 @@ def test_upload_creates_new_items_and_updates_by_name_and_kind(upload: SimpleNam
     assert current.name == "Annual visit" and current.template_id == "here1"  # same row, renamed to the file's spelling
     [(saved,), _] = upload.created.call_args_list[0]
     assert saved.name == "Diabetes follow-up" and saved.active is False  # keeps its on/off state
+
+
+def test_upload_keeps_days_before_the_visit(upload: SimpleNamespace) -> None:
+    office = {"unique_identifier": SRC_OFFICE, "name": "Office Visit"}
+    rule = {"match": "all", "conditions": [{"type": "note_type", "note_types": [office]}],
+            "actions": [{"type": "add", "mode": "suggest", "commands": [{"schema_key": "plan"}]}]}
+    current = make_template(template_id="here1", name="Annual visit", kind="template", commands=[])
+    current.save = MagicMock()
+    upload.existing.return_value.first.side_effect = [current, None]
+    result = _run(_doc(_item(note_types=[office], apply_days_before=7),
+                       _item(template_id="src2", name="Visit prep", kind="rule", commands=[], rule=rule,
+                             apply_days_before=3)), apply=True)
+    assert [r["action"] for r in result["items"]] == ["update", "create"]
+    assert current.apply_days_before == 7
+    [(saved,), _] = upload.created.call_args_list[0]
+    assert saved.apply_days_before == 3
 
 
 def test_expanded_codes_come_from_the_file_without_umls(upload: SimpleNamespace) -> None:

@@ -34,6 +34,7 @@ from charting_tools.kinds import (
 )
 from charting_tools.models.note_template import NoteTemplate
 from charting_tools.note_types import note_type_options
+from charting_tools.timing import clean_days_before, days_before
 from charting_tools.questionnaires import (
     USE_CASE_BY_COMMAND,
     clean_answers,
@@ -90,6 +91,7 @@ def serialize(template: NoteTemplate) -> dict[str, Any]:
         "diagnosis_sources": template.diagnosis_sources or [],
         "tags": template.tags or [],
         "rule": _public_rule(template.rule) if kind_of(template) == RULE else None,
+        "apply_days_before": days_before(template),
         "commands": template.commands,
         "updated_at": template.updated_at.isoformat() if template.updated_at else None,
     }
@@ -189,6 +191,9 @@ def validate_payload(body: Any) -> tuple[dict[str, Any] | None, str | None]:
         if actions is None:
             return None, error
         rule["actions"] = actions
+        rule_days, error = clean_days_before(body.get("apply_days_before"))
+        if error:
+            return None, error
         return {
             "kind": RULE,
             "name": name,
@@ -199,6 +204,7 @@ def validate_payload(body: Any) -> tuple[dict[str, Any] | None, str | None]:
             "note_types": [],
             "diagnosis_sources": [],
             "rule": rule,
+            "apply_days_before": rule_days,
         }, None
 
     raw_commands = body.get("commands")
@@ -234,7 +240,11 @@ def validate_payload(body: Any) -> tuple[dict[str, Any] | None, str | None]:
     if kind == TEMPLATE and not show_in_menu and not note_types:
         return None, 'Turn on at least one place it shows up: the "/" menu, or new notes of a type'
     if kind != TEMPLATE and not show_in_menu and not show_in_panel:
-        return None, 'Turn on at least one place it shows up: the "/" menu, or Assess and Diagnose'
+        return None, 'Turn on at least one place it shows up: the "/" menu, or Assess'
+    # Only a template's note-type insertion has a timing.
+    template_days, error = clean_days_before(body.get("apply_days_before")) if note_types else (None, None)
+    if error:
+        return None, error
 
     return {
         "kind": kind,
@@ -246,6 +256,7 @@ def validate_payload(body: Any) -> tuple[dict[str, Any] | None, str | None]:
         "note_types": note_types,
         "diagnosis_sources": clean_sources(body.get("diagnosis_sources")) if uses_diagnoses(kind) else [],
         "tags": clean_tags(body.get("tags")) if uses_diagnoses(kind) else [],
+        "apply_days_before": template_days,
     }, None
 
 
@@ -641,6 +652,7 @@ class NoteTemplatesAPI(StaffSessionAuthMixin, SimpleAPI):
         template.active = fields["active"]
         template.show_in_menu = fields["show_in_menu"]
         template.note_types = fields["note_types"]
+        template.apply_days_before = fields["apply_days_before"]
         template.updated_by = self._staff_id() or ""
         template.save()
         return [JSONResponse(serialize(template), status_code=HTTPStatus.OK)]
@@ -791,6 +803,7 @@ class NoteTemplatesAPI(StaffSessionAuthMixin, SimpleAPI):
         existing.show_in_menu = fields["show_in_menu"]
         existing.show_in_panel = fields["show_in_panel"]
         existing.note_types = fields["note_types"]
+        existing.apply_days_before = fields["apply_days_before"]
         existing.tags = fields.get("tags", [])
         existing.diagnosis_sources = fields["diagnosis_sources"]
         existing.diagnosis_match_codes = codes

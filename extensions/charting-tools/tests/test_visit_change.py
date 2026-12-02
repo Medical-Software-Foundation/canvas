@@ -159,6 +159,47 @@ def test_same_template_does_nothing(db: SimpleNamespace) -> None:
     db.commands.assert_not_called()
 
 
+def _waiting(template: SimpleNamespace) -> SimpleNamespace:
+    return make_template(template_id=template.template_id, note_types=template.note_types,
+                         commands=template.commands, apply_days_before=7)
+
+
+def test_new_types_template_that_waits_counts_as_none_until_the_visit_is_in_range(
+    db: SimpleNamespace, mocker: MagicMock
+) -> None:
+    mocker.patch(f"{VC}.NoteTemplate.objects.filter").return_value.exclude.return_value.order_by.return_value = [
+        OFFICE, _waiting(PHYSICAL)
+    ]
+    _rows(db, [_row(1, "hpi"), _row(2, "plan", edited=60)])
+    far = datetime.now(timezone.utc) + timedelta(days=30)
+    effects = switch_template(NOTE, "type-physical", {}, visit_start=far)
+    assert _deleted(effects) == [f"{1:032x}"]
+    assert _added(db) == []
+    assert payload(effects[-1])["data"]["value"] == NO_TEMPLATE
+
+
+def test_new_types_template_that_waits_comes_in_once_the_visit_is_in_range(
+    db: SimpleNamespace, mocker: MagicMock
+) -> None:
+    mocker.patch(f"{VC}.NoteTemplate.objects.filter").return_value.exclude.return_value.order_by.return_value = [
+        OFFICE, _waiting(PHYSICAL)
+    ]
+    _rows(db, [])
+    switch_template(NOTE, "type-physical", {}, visit_start=datetime.now(timezone.utc) + timedelta(days=2))
+    assert _added(db) == ["hpi", "ros", "questionnaire"]
+
+
+def test_template_already_on_the_note_stays_when_the_visit_moves_further_out(
+    db: SimpleNamespace, mocker: MagicMock
+) -> None:
+    mocker.patch(f"{VC}.NoteTemplate.objects.filter").return_value.exclude.return_value.order_by.return_value = [
+        _waiting(OFFICE), PHYSICAL
+    ]
+    far = datetime.now(timezone.utc) + timedelta(days=30)
+    assert switch_template(NOTE, "type-office", {}, visit_start=far) == []
+    db.commands.assert_not_called()
+
+
 def test_notes_without_automatic_template_are_left_alone(db: SimpleNamespace) -> None:
     db.marker.return_value.first.return_value = None
     assert switch_template(NOTE, "type-physical", {}) == []
@@ -190,7 +231,7 @@ class TestAppointmentUpdated:
         return AppointmentUpdatedTemplate(event=event).compute(), switch
 
     def _appointment(self, **overrides: object) -> SimpleNamespace:
-        fields = {"id": "appt2", "note": NOTE, "status": "confirmed",
+        fields = {"id": "appt2", "note": NOTE, "status": "confirmed", "start_time": T0,
                   "note_type": SimpleNamespace(unique_identifier="type-physical")}
         fields.update(overrides)
         return SimpleNamespace(**fields)
@@ -198,7 +239,7 @@ class TestAppointmentUpdated:
     def test_current_appointment_switches(self, mocker: MagicMock) -> None:
         effects, switch = self._run(mocker, self._appointment(), latest="appt2")
         assert effects == ["swapped"]
-        switch.assert_called_once_with(NOTE, "type-physical", {})
+        switch.assert_called_once_with(NOTE, "type-physical", {}, visit_start=T0)
 
     def test_replaced_appointment_is_ignored(self, mocker: MagicMock) -> None:
         # A reschedule also updates the old appointment, which has the old type.

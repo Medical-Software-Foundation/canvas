@@ -1,12 +1,17 @@
-"""Short-lived signed tokens binding an in-command button click to a note.
+"""Signed tokens binding an in-command button click to a note.
 
-The panel rendered inside a Diagnose/Assess command lives in a
-sandboxed frame that cannot send a staff-session cookie, so a button's call to
-this plugin authenticates itself with one of these tokens instead. A token is
-minted server-side when the buttons are rendered and embedded in the HTML; it
-encodes the note uuid, the originating command uuid, and an expiry, signed with
-the ``PANEL_TOKEN_SIGNING_KEY`` setting. The command endpoints never trust a note id
-from the client — they read it back out of the verified token.
+The panel rendered inside an Assess command lives in a sandboxed frame that
+cannot send a staff-session cookie, so a button's call to this plugin
+authenticates itself with one of these tokens instead. A token is minted
+server-side when the panel is written and embedded in its HTML; it encodes the
+note uuid, the originating command uuid, and an expiry, signed with the
+``PANEL_TOKEN_SIGNING_KEY`` setting. The command endpoints never trust a note id
+from the client; they read it back out of the verified token.
+
+The panel routes don't enforce the expiry (see ``PanelAPI._verified``): it
+records when the token was signed (``issued_at``), and a token works while its
+command is live and its note has stayed open since then. Rotating
+``PANEL_TOKEN_SIGNING_KEY`` ends every panel token on an instance at once.
 """
 
 from hashlib import sha256
@@ -14,7 +19,9 @@ from hmac import compare_digest
 from hmac import new as hmac_new
 from time import time
 
-DEFAULT_TTL_SECONDS = 14400  # 4 hours; the panel is re-signed on an edit before then
+# The expiry written into a token. The panel routes use it only to tell when
+# the token was signed, so every token must be signed with this lifetime.
+DEFAULT_TTL_SECONDS = 14400
 
 
 def sign_token(
@@ -40,8 +47,14 @@ def sign_token(
     return "%s.%s" % (payload, signature)
 
 
-def verify_token(token: str, signing_key: str, now: float | None = None) -> tuple[str, str] | None:
-    """Return (note_uuid, origin_command_uuid) if valid and unexpired, else None."""
+def verify_token(
+    token: str, signing_key: str, now: float | None = None, allow_expired: bool = False
+) -> tuple[str, str] | None:
+    """Return (note_uuid, origin_command_uuid) if validly signed and unexpired, else None.
+
+    With ``allow_expired``, a validly signed token is accepted after its expiry;
+    the caller then bounds its use some other way.
+    """
     current = int(now if now is not None else time())
     try:
         payload, signature = token.rsplit(".", 1)
@@ -57,6 +70,11 @@ def verify_token(token: str, signing_key: str, now: float | None = None) -> tupl
         expiry = int(expiry_text)
     except ValueError:
         return None
-    if not note_uuid or current > expiry:
+    if not note_uuid or (current > expiry and not allow_expired):
         return None
     return note_uuid, origin_command_uuid
+
+
+def issued_at(token: str, ttl_seconds: int = DEFAULT_TTL_SECONDS) -> int:
+    """When a token that ``verify_token`` accepted was signed, in epoch seconds."""
+    return int(token.rsplit(".", 1)[0].rsplit("|", 1)[1]) - int(ttl_seconds)
