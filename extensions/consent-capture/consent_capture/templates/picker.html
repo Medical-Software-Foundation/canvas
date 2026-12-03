@@ -965,7 +965,8 @@
     function isWritten(m) { return m === 'Written' || m === WRITTEN_DOC; }
     function isDocItem(it) { return it.method === WRITTEN_DOC; }
     function realMethod(m) { return m === WRITTEN_DOC ? 'Written' : m; }
-    // A declined consent stays in the list so it can be asked again; it doesn't turn the button red.
+    // A declined consent stays in the list so it can be asked again. A required one keeps the
+    // button red when the practice keeps its reason red (keeps_due; see is_required_and_due).
     function needsAction(c) { return c.active !== false && c.status !== 'on_file'; }
 
     function renderHub() {
@@ -1024,8 +1025,14 @@
         row.addEventListener('keydown', function (e) { if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); startWizard(i); } });
         return row;
       }
-      // Section counts are what's still outstanding; declined consents are listed but not counted.
-      function outstanding(list) { return list.filter(function (i) { return CONSENTS[i].status !== 'declined'; }).length; }
+      // Section counts are what's still outstanding, matching the red button: a declined required
+      // consent counts when its reason is kept red; other declines are listed but not counted.
+      function outstanding(list) {
+        return list.filter(function (i) {
+          var c = CONSENTS[i];
+          return c.status !== 'declined' || (c.required && c.keeps_due);
+        }).length;
+      }
       if (due.length) { var b1 = group('req', 'Required', outstanding(due), due); due.forEach(function (i) { b1.appendChild(actionRow(i, 'need', 'Needed')); }); }
       if (available.length) { var b2 = group('opt', 'Optional', outstanding(available), available); available.forEach(function (i) { b2.appendChild(actionRow(i, 'opt', 'Optional')); }); }
       if (RECORDS.length) {
@@ -1319,6 +1326,7 @@
       var c = CONSENTS[index];
       c.status = declined ? 'declined' : 'on_file'; c.on_file = !declined;
       c.reason = declined ? (pv.reason || '') : ''; c.ineligible = !!(declined && pv.ineligible);
+      c.keeps_due = !!(declined && pv.keeps_due);
       delete PICKED[index];
       RECORDS = RECORDS.filter(function (x) { return !(x.code === c.code && (x.system || '') === (c.system || '')); });
       RECORDS.unshift({
@@ -1327,7 +1335,8 @@
         effective_date: pv.date || localDateISO(), expiration_date: pv.expiration_date || '',
         obtained_by: pv.collected_by || '', method: pv.method || '', consented_by: pv.consented_by || '',
         capacity_statement: pv.capacity_statement || '', pages: pv.pages || 0, signature: pv.signature || '',
-        reason: declined ? (pv.reason || '') : '', ineligible: !!(declined && pv.ineligible)
+        reason: declined ? (pv.reason || '') : '', ineligible: !!(declined && pv.ineligible),
+        keeps_due: !!(declined && pv.keeps_due)
       });
     }
     function showReceipt(rec) {
@@ -1398,7 +1407,10 @@
       if (D.outcome === 'declined') {
         if (DECLINE.reasons.length) {
           var rf = el('div', 'field'); rf.appendChild(el('span', 'lab', 'Reason'));
-          radioGroup(rf, DECLINE.reasons.map(function (r) { return [reasonKey(r), r.display]; }), D.reason, function (v) { D.reason = v; validateOutcome(); });
+          // The note below follows the reason, so a new reason rewrites just the note.
+          radioGroup(rf, DECLINE.reasons.map(function (r) { return [reasonKey(r), r.display]; }), D.reason, function (v) {
+            D.reason = v; fillDeclineNote(nt, D, c); validateOutcome();
+          });
           card.appendChild(rf);
         }
         if (c.obtained_by_enabled) {
@@ -1419,12 +1431,28 @@
       di.addEventListener('change', function () { D.date = di.value || localDateISO(); }); df.appendChild(di); card.appendChild(df);
       body.appendChild(card);
       var note = el('div', 'note'); note.style.marginTop = '6px'; note.appendChild(el('span', 'i', 'i'));
-      note.appendChild(el('span', null, D.outcome === 'declined'
-        ? "Recorded as declined on the patient's chart. It counts as answered, so it clears the red Consents button and the banner. It can be recorded later if the patient changes their mind."
-        : "Recorded on the patient's chart with the reason Ineligible. It counts as answered, so it clears the red Consents button and the banner."));
+      var nt = el('span');
+      fillDeclineNote(nt, D, c);
+      note.appendChild(nt);
       body.appendChild(note);
       $('nextBtn').textContent = D.outcome === 'declined' ? 'Record Decline' : 'Record Ineligible';
       validateOutcome();
+    }
+    // The note under the decline step: what recording this outcome does to the button.
+    function fillDeclineNote(nt, D, c) {
+      nt.textContent = '';
+      var keepRed = D.outcome === 'declined' && c.required && !!(reasonByKey(D.reason) || {}).keep_red;
+      if (keepRed) {
+        nt.appendChild(document.createTextNode("Recorded as declined on the patient's chart. The "));
+        nt.appendChild(el('b', null, 'Consents'));
+        nt.appendChild(document.createTextNode(' button stays red and the banner stays on the chart until consent is recorded.'));
+      } else if (D.outcome === 'declined') {
+        nt.appendChild(document.createTextNode("Recorded as declined on the patient's chart. It can be recorded later if the patient changes their mind."));
+      } else {
+        nt.appendChild(document.createTextNode("Recorded on the patient's chart with the reason Ineligible. It counts as answered, so it clears the red "));
+        nt.appendChild(el('b', null, 'Consents'));
+        nt.appendChild(document.createTextNode(' button and the banner.'));
+      }
     }
     function validateOutcome() {
       var D = W.decline;
@@ -2635,7 +2663,10 @@
       rec = rec || {};
       var dec = rec.status === 'declined';
       document.querySelector('#doneView h1').textContent = dec ? (rec.ineligible ? 'Marked Ineligible' : 'Consent Declined') : 'Consent Recorded';
-      document.querySelector('#doneView .done-subline').textContent = dec ? "Saved to the patient's chart. The consent no longer shows as needed." : "The consent is saved to the patient's chart.";
+      // A decline the practice keeps red is still needed, so the subline says so.
+      document.querySelector('#doneView .done-subline').textContent = !dec ? "The consent is saved to the patient's chart."
+        : rec.keeps_due ? "Saved to the patient's chart. The consent still shows as needed."
+        : "Saved to the patient's chart. The consent no longer shows as needed.";
       document.querySelector('#doneView .badge').classList.toggle('muted', dec);
       var box = $('doneReceipt'); box.innerHTML = '';
       var hd = el('div', 'receipt-hd');

@@ -199,11 +199,24 @@ FHIR API, because the FHIR API can't set a rejection reason. The reason lands on
 Canvas's own consent record, the same place a decline recorded on the patient's
 profile tab keeps it, so reports see both.
 
-A declined or Ineligible consent counts as asked and answered: it clears the red
-button and the banner and shows as **Declined** or **Ineligible** under On File,
-with its reason (also for declines recorded on the profile tab). It stays in the
-Consents list with a gray tag, so it can be recorded later if the patient changes
-their mind. It has no method on its PDF or record, since nothing was signed.
+A declined or Ineligible consent shows as **Declined** or **Ineligible** under On
+File, with its reason (also for declines recorded on the profile tab). It stays in
+the Consents list with a gray tag, so it can be recorded later if the patient
+changes their mind. It has no method on its PDF or record, since nothing was signed.
+
+A declined consent counts as asked and answered and clears the red button and the
+banner, unless its reason is checked under **Keep the Consents button red** on the
+Practice settings tab. A required consent declined for a checked reason stays due:
+the button stays red, the banner stays on the chart, and it counts in the Required
+number, so providers know to get consent another way. The reason is matched by its
+coding, so declines recorded on the profile tab or in the patient portal follow the
+same setting. A decline with no reason, an Ineligible consent, and a declined
+optional consent always clear it.
+
+> **Upgrade note (1.42.0).** Adds **Keep the Consents button red** to the Practice
+> settings tab. No reason is checked after upgrading, so declines clear the button
+> and the banner as before until a practice checks one. After checking or clearing a
+> reason, run **Refresh Consent Banners** so existing declines get or lose the banner.
 
 > **Upgrade note (1.40.0).** Needs SDK 0.248.0 (the `RecordPatientConsent`
 > effect). To offer **Ineligible**, add a coding named "Ineligible" under **Patient
@@ -263,7 +276,8 @@ next relevant event — or immediately via the **backfill** page below.
 Settings) reconciles the banner across **all active patients** on demand:
 **Preview Changes** reports how many banners would be added/removed without changing
 anything; **Apply Changes** commits it. Use it after configuring a new required
-consent so existing patients get the banner without waiting for an event — or, when
+consent, or after changing **Keep the Consents button red**, so existing patients get
+the banner without waiting for an event — or, when
 `CONSENT_BANNERS_ENABLED` is off, to clear every existing banner in one pass.
 
 ---
@@ -310,6 +324,11 @@ it exists and is checked, it's offered as its own **Ineligible** choice, not in
 the Reason list, on consents with **Allow marking ineligible** turned on (a switch
 under **At capture**, off by default). Without it, the switch is grayed out and
 says what's missing.
+
+**Keep the Consents button red** lists every rejection coding except Ineligible,
+including "Rejected via Patient Portal", with nothing checked by default. A
+required consent declined for a checked reason keeps the button red and the banner
+on the chart until consent is recorded.
 
 > **"Show in the consent modal" gates *recording*, not display.** A consent that's
 > already on file still appears under **On File** even if the modal toggle is off.

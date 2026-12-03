@@ -209,9 +209,11 @@ The **×** at the top right closes the window from any screen. Before anything i
 or when some consents could not be recorded, it asks first, since closing discards what
 was entered.
 
-A declined consent shows as **Declined** under On File and no longer turns the **Consents**
-button red. It stays in the list with a gray **Declined** tag, so it can be recorded later if
-the patient changes their mind.
+A declined consent shows as **Declined** under On File. It stays in the list with a gray
+**Declined** tag, so it can be recorded later if the patient changes their mind. When the
+practice keeps the decline's reason red, a declined required consent keeps the **Consents**
+button red and the banner on the chart until consent is recorded; the note on the decline
+screen says which applies. A consent marked **Ineligible** clears both.
 
 ---
 
