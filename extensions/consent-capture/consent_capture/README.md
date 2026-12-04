@@ -328,7 +328,8 @@ says what's missing.
 **Keep the Consents button red** lists every rejection coding except Ineligible,
 including "Rejected via Patient Portal", with nothing checked by default. A
 required consent declined for a checked reason keeps the button red and the banner
-on the chart until consent is recorded.
+on the chart until consent is recorded. A checked reason that is later hidden in admin
+settings stops keeping the button red.
 
 > **"Show in the consent modal" gates *recording*, not display.** A consent that's
 > already on file still appears under **On File** even if the modal toggle is off.
