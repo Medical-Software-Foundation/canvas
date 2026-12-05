@@ -221,10 +221,15 @@ def accepted_status_pairs(patient_id, pairs):
             "expired_date",
             "state",
             "rejection_reason__display",
+            "rejection_reason__system",
+            "rejection_reason__code",
         )
         .order_by("-effective_date", "-created")
     )
-    for system, code, effective_date, expired_date, state, rejection in rows:
+    for (
+        system, code, effective_date, expired_date, state, rejection,
+        rejection_system, rejection_code,
+    ) in rows:
         pair = (system or "", code or "")
         if pair not in want or pair in out:
             continue  # keep the most recent (rows are newest-first)
@@ -235,22 +240,47 @@ def accepted_status_pairs(patient_id, pairs):
             "expired_date": _iso_date(expired_date),
             # A decline's reason, so the list tags an Ineligible one as Ineligible.
             "reason": (rejection or "") if status == "declined" else "",
+            # The reason's full identity, matched against the practice's
+            # "Keep the Consents button red" reasons.
+            "reason_key": (
+                reason_key(rejection_system, rejection_code, rejection)
+                if status == "declined"
+                else None
+            ),
         }
     return out
 
 
-def _combined_status(freshness_by_pair, pairs):
+def _kept_red(info, keep_red):
+    """Whether ``info`` is a decline for a reason the practice keeps red (never
+    Ineligible)."""
+    return bool(
+        info.get("status") == "declined"
+        and not is_ineligible_display(info.get("reason", ""))
+        and info.get("reason_key") in keep_red
+    )
+
+
+def _combined_status(freshness_by_pair, pairs, keep_red=frozenset()):
     """Best on-file status across an equivalence set: an active consent on any pair
-    wins; otherwise a declined one; otherwise an expired one; otherwise not on file.
-    Returns an info dict shaped like ``accepted_status_pairs`` values, or ``{}``
-    when none of the pairs is on file."""
+    wins; otherwise a declined one, preferring a decline that settles the consent
+    over one whose reason the practice keeps red (as the banner backfill counts
+    it); otherwise an expired one; otherwise not on file. Returns an info dict
+    shaped like ``accepted_status_pairs`` values, or ``{}`` when none of the pairs
+    is on file."""
+
+    def rank(info):
+        status = info.get("status")
+        if status == "declined":
+            return 2 if _kept_red(info, keep_red) else 3
+        return {"active": 4, "expired": 1}.get(status, 0)
+
     best = None
-    rank = {"active": 3, "declined": 2, "expired": 1}
-    for pair in pairs:
+    for pair in sorted(pairs):  # sorted: the same pick every time on a tie
         info = freshness_by_pair.get(pair)
         if not info:
             continue
-        if best is None or rank.get(info.get("status"), 0) > rank.get(best.get("status"), 0):
+        if best is None or rank(info) > rank(best):
             best = info
     return best or {}
 
@@ -376,17 +406,19 @@ def signature_label(signed_on_device, signed_with):
     return SIGNED_WITH_LABELS.get(signed_with or "", "Signed on this device")
 
 
-def _picker_item(d, info, is_active):
+def _picker_item(d, info, is_active, keep_red=frozenset()):
     """Build one picker payload dict for a definition + its most-recent on-file
     ``info``. Drives the hub's action rows (Required / Optional) and the red chart
     button; the read-only "On File" history is built separately from
-    ``consent_records``."""
+    ``consent_records``. ``keep_red`` is the set of ``reason_key`` tuples whose
+    declines stay due (see ``keep_red_reason_keys``)."""
     state = info.get("status")
     # "on_file" (active) | "declined" (the patient declined) | "expired" (lapsed) |
     # "needed" (never recorded)
     status = {"active": "on_file", "declined": "declined", "expired": "expired"}.get(
         state, "needed"
     )
+    ineligible = status == "declined" and is_ineligible_display(info.get("reason", ""))
     paragraphs = parse_statement(d.verbiage)
     return {
         "code": d.code,
@@ -411,7 +443,10 @@ def _picker_item(d, info, is_active):
         "effective_date": info.get("effective_date", ""),
         "expiration_date": info.get("expired_date", ""),
         "reason": info.get("reason", "") if status == "declined" else "",
-        "ineligible": status == "declined" and is_ineligible_display(info.get("reason", "")),
+        "ineligible": ineligible,
+        # A decline whose reason the practice keeps red: still due, so it counts
+        # in the Required number and keeps the button red and the banner on.
+        "keeps_due": bool(d.required and _kept_red(info, keep_red)),
     }
 
 
@@ -434,27 +469,32 @@ def picker_items(patient_id):
     for d in active:
         all_pairs |= _satisfying_pairs(d)
     freshness = accepted_status_pairs(patient_id, all_pairs)
+    keep_red = keep_red_reason_keys()
     return [
-        _picker_item(d, _combined_status(freshness, _satisfying_pairs(d)), True)
+        _picker_item(
+            d, _combined_status(freshness, _satisfying_pairs(d), keep_red), True, keep_red
+        )
         for d in active
     ]
 
 
 def is_required_and_due(item):
-    """Whether a picker item is a required consent that is still due: not on file
-    (never recorded, or expired). A declined consent has been asked and answered, so
-    it isn't due. The one rule behind the red chart button and the chart banner."""
-    return bool(
-        item.get("required")
-        and not (item.get("on_file") or item.get("status") == "declined")
-    )
+    """Whether a picker item is a required consent that is still due: never
+    recorded, expired, or declined for a reason the practice keeps red ("Keep the
+    Consents button red" on the Practice settings tab). Any other decline has been
+    asked and answered, so it isn't due. The one rule behind the red chart button
+    and the chart banner."""
+    if not item.get("required") or item.get("on_file"):
+        return False
+    if item.get("status") == "declined":
+        return bool(item.get("keeps_due"))
+    return True
 
 
 def has_incomplete_required(patient_id):
-    """Whether the patient has at least one required consent not on file (never
-    recorded or expired). Drives the red chart button's visibility and the profile
-    banner alert, so both mean the same thing: a required consent is missing. A
-    declined consent has been asked and answered, so it doesn't count as missing."""
+    """Whether the patient has at least one required consent still due (see
+    ``is_required_and_due``). Drives the red chart button's visibility and the
+    profile banner alert, so both mean the same thing."""
     return any(is_required_and_due(item) for item in picker_items(patient_id))
 
 
@@ -474,41 +514,66 @@ def is_eligible_patient(patient_id):
     )
 
 
-def _patients_with_active_consent_pair(system, code, now):
+def _patients_with_active_consent_pair(system, code, now, keep_red=frozenset()):
     """Set of patient ids whose most-recent recorded consent (accepted or declined)
-    for the ``(system, code)`` pair is still active (unexpired). One query; most-recent-per-patient
-    wins. Matches on the full pair (tolerating an empty code) so equivalents that
-    lack a code are still counted and empty codes don't collide across codings."""
+    for the ``(system, code)`` pair is still active (unexpired) and settles it. One
+    query; most-recent-per-patient wins. Matches on the full pair (tolerating an
+    empty code) so equivalents that lack a code are still counted and empty codes
+    don't collide across codings.
+
+    A decline for a reason in ``keep_red`` (the practice's "Keep the Consents button
+    red" reasons, never Ineligible) doesn't settle it: the consent is still due, as
+    in ``is_required_and_due``."""
     rows = (
         PatientConsent.objects.filter(
             category__system=system, category__code=code, state__in=RECORDED_STATES
         )
-        .values_list("patient__id", "effective_date", "expired_date")
+        .values_list(
+            "patient__id",
+            "effective_date",
+            "expired_date",
+            "state",
+            "rejection_reason__system",
+            "rejection_reason__code",
+            "rejection_reason__display",
+        )
         .order_by("patient__id", "-effective_date", "-created")
         .iterator(chunk_size=1000)  # stream: this can be a large table
     )
     have, seen = set(), set()
-    for patient_id, _effective_date, expired_date in rows:
+    for (
+        patient_id, _effective_date, expired_date, state,
+        rejection_system, rejection_code, rejection,
+    ) in rows:
         if patient_id in seen:
             continue  # rows are newest-first per patient; keep the first (latest)
         seen.add(patient_id)
-        if _expiry_active(expired_date, now):
-            have.add(patient_id)
+        if not _expiry_active(expired_date, now):
+            continue
+        if (
+            state in DECLINED_STATES
+            and not is_ineligible_display(rejection or "")
+            and reason_key(rejection_system, rejection_code, rejection) in keep_red
+        ):
+            continue  # declined for a kept-red reason: still due
+        have.add(patient_id)
     return have
 
 
 def patients_missing_required():
     """Set of active, non-deceased patient ids that are missing at least one
-    required consent (never recorded, or expired). Used by the admin banner
-    backfill, which then removes the banner from anyone no longer in this set
-    (including patients who became inactive or deceased).
+    required consent still due (never recorded, expired, or declined for a reason
+    the practice keeps red). Used by the admin banner backfill, which then removes
+    the banner from anyone no longer in this set (including patients who became
+    inactive or deceased).
 
     A required consent counts as satisfied when *any* coding in its equivalence set
-    (its own coding or a configured ``satisfied_by`` equivalent) is on file — the
-    same rule the live banner uses — so this stays consistent with the per-patient
-    result.
+    (its own coding or a configured ``satisfied_by`` equivalent) is accepted, or
+    declined for a reason the practice doesn't keep red, so this stays consistent
+    with the per-patient rule in ``is_required_and_due``.
 
-    Bulk computed for scale: one query for eligible patients plus one per distinct
+    Bulk computed for scale: one query for the kept-red reasons, one for eligible
+    patients, plus one per distinct
     ``(system, code)`` pair across the required consents (usually a handful, cached
     and reused across definitions that share an equivalent), rather than evaluating
     each patient. Empty when no required consents are configured."""
@@ -526,13 +591,14 @@ def patients_missing_required():
     if not active_ids:
         return set()
     now = datetime.now(timezone.utc)
+    keep_red = keep_red_reason_keys()
     # One query per distinct pair, reused across definitions that share an equivalent.
     holders_by_pair = {}
 
     def holders(pair):
         if pair not in holders_by_pair:
             holders_by_pair[pair] = _patients_with_active_consent_pair(
-                pair[0], pair[1], now
+                pair[0], pair[1], now, keep_red
             )
         return holders_by_pair[pair]
 
@@ -707,9 +773,17 @@ def decline_options():
     Returns ``{codings, reasons, ineligible}``: every displayed rejection coding
     with whether it's chosen and whether it's the Ineligible one (for Consent
     Settings); the chosen reasons other than Ineligible (the Reason list); and the
-    Ineligible coding when it exists and is chosen, else ``None``."""
-    codings = rejection_codings()
+    Ineligible coding when it exists and is chosen, else ``None``. Every coding
+    carries ``keep_red`` ("Keep the Consents button red")."""
     saved = _saved_decline_reasons()
+    displayed = rejection_codings()
+    keep_red = keep_red_reason_keys(displayed)
+    # ``keep_red``: whether a decline for this reason keeps the button red. Never
+    # Ineligible.
+    codings = [
+        dict(c, keep_red=not is_ineligible_display(c["display"]) and _coding_key(c) in keep_red)
+        for c in displayed
+    ]
 
     def chosen(c):
         if saved is None:
@@ -757,6 +831,46 @@ def clean_decline_reasons(raw):
 def save_decline_reasons(reasons):
     """Store the chosen decline reasons on the practice settings row."""
     values = {"decline_reasons_set": True, "decline_reasons": reasons}
+    updated = ConsentPracticeSettings.objects.filter(key=PRACTICE_SETTINGS_KEY).update(
+        **values
+    )
+    if not updated:
+        ConsentPracticeSettings.objects.create(key=PRACTICE_SETTINGS_KEY, **values)
+
+
+def keep_red_reason_keys(displayed=None):
+    """The practice's "Keep the Consents button red" reasons as a set of
+    ``reason_key`` tuples. Empty until the practice checks one.
+
+    Only reasons Canvas still displays count: a reason hidden in admin settings has
+    no checkbox left to clear it, so it stops keeping the button red. ``displayed``
+    is ``rejection_codings()`` when the caller already has it."""
+    row = (
+        ConsentPracticeSettings.objects.filter(key=PRACTICE_SETTINGS_KEY)
+        .values_list("keep_red_reasons", flat=True)
+        .first()
+    )
+    saved = {_coding_key(item) for item in (row or []) if isinstance(item, dict)}
+    if not saved:
+        return set()  # the default: nothing kept red, no second query
+    if displayed is None:
+        displayed = rejection_codings()
+    return saved & {_coding_key(c) for c in displayed}
+
+
+def clean_keep_red_reasons(raw):
+    """Validate a submitted ``[{system, code, display}]`` list for "Keep the
+    Consents button red": known rejection codings only, never Ineligible. Returns
+    the cleaned list, or ``None`` when ``raw`` isn't a list (left as it is)."""
+    cleaned = clean_decline_reasons(raw)
+    if cleaned is None:
+        return None
+    return [c for c in cleaned if not is_ineligible_display(c["display"])]
+
+
+def save_keep_red_reasons(reasons):
+    """Store the "Keep the Consents button red" reasons on the practice settings row."""
+    values = {"keep_red_reasons": reasons}
     updated = ConsentPracticeSettings.objects.filter(key=PRACTICE_SETTINGS_KEY).update(
         **values
     )

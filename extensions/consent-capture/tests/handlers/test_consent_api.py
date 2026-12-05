@@ -2001,6 +2001,41 @@ class TestDecline:
         assert mock_pdf.mock_calls[0].kwargs["capacity_statement"] == ""
         assert mock_ccd.objects.create.mock_calls[0].kwargs["capacity_statement"] == ""
 
+    def test_decline_for_a_kept_red_reason_stays_due(self):
+        kept = dict(REFUSED, keep_red=True)
+        options = {"codings": [], "reasons": [kept, dict(UNABLE, keep_red=False)], "ineligible": None}
+        result, _, _, _ = self._run(
+            {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
+             "reason_system": "INTERNAL", "reason_code": "refused", "reason_display": "Refused"}, options,
+            defn=_defn(required=True),
+        )
+        assert result[0].content["ok"] is True
+        assert result[0].content["preview"]["keeps_due"] is True
+
+    def test_decline_optional_consent_for_a_kept_red_reason_clears(self):
+        # Optional consents never keep the button red, so the done screen mustn't say so.
+        kept = dict(REFUSED, keep_red=True)
+        options = {"codings": [], "reasons": [kept], "ineligible": None}
+        result, _, _, _ = self._run(
+            {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
+             "reason_system": "INTERNAL", "reason_code": "refused", "reason_display": "Refused"}, options,
+            defn=_defn(required=False),
+        )
+        assert result[0].content["preview"]["keeps_due"] is False
+
+    def test_decline_for_an_unchecked_reason_clears(self):
+        options = {"codings": [], "reasons": [dict(UNABLE, keep_red=False)], "ineligible": None}
+        result, _, _, _ = self._run(
+            {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
+             "reason_system": "INTERNAL", "reason_code": "unable_to_consent", "reason_display": "Unable to consent"},
+            options,
+        )
+        assert result[0].content["preview"]["keeps_due"] is False
+
+    def test_decline_without_reason_clears(self):
+        result, _, _, _ = self._run({"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22"})
+        assert result[0].content["preview"]["keeps_due"] is False
+
     def test_reason_required_when_reasons_exist(self):
         options = {"codings": [], "reasons": [REFUSED, UNABLE], "ineligible": None}
         result, mock_pdf, _, _ = self._run({"patient_id": "patient-1", "consent_code": "universal"}, options)
@@ -2219,6 +2254,28 @@ class TestPracticeSettingsApi:
             api.update_practice_settings()
         # Only displayed codings are kept.
         assert mock_save_reasons.mock_calls == [call([{"system": "INTERNAL", "code": "refused", "display": "Refused"}])]
+
+    def test_post_saves_keep_red_reasons(self):
+        api = _admin({"keep_red_reasons": [
+            {"system": "INTERNAL", "code": "refused"}, {"system": "INTERNAL", "code": "ineligible"},
+            {"system": "X", "code": "nope"},
+        ]})
+        with patch.object(ConsentAdminApi, "_is_admin", return_value=True), patch(
+            f"{MODULE}.save_practice_settings", return_value=_SETTINGS
+        ), patch("consent_capture.service.rejection_codings", return_value=[REFUSED, INELIGIBLE]), patch(
+            f"{MODULE}.save_keep_red_reasons"
+        ) as mock_save:
+            api.update_practice_settings()
+        # Known codings only, and never Ineligible.
+        assert mock_save.mock_calls == [call([{"system": "INTERNAL", "code": "refused", "display": "Refused"}])]
+
+    def test_post_without_keep_red_reasons_leaves_them(self):
+        api = _admin({"accept_typed": True})
+        with patch.object(ConsentAdminApi, "_is_admin", return_value=True), patch(
+            f"{MODULE}.save_practice_settings", return_value=_SETTINGS
+        ), patch(f"{MODULE}.save_keep_red_reasons") as mock_save:
+            api.update_practice_settings()
+        assert mock_save.mock_calls == []
 
     def test_post_without_decline_reasons_leaves_them(self):
         api = _admin({"accept_typed": True})

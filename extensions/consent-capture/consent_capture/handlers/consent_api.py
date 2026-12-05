@@ -73,6 +73,7 @@ from consent_capture.questions import evaluate_answers, normalize_questions
 from consent_capture.service import (
     allowed_decline_reasons,
     clean_decline_reasons,
+    clean_keep_red_reasons,
     clean_practice_settings,
     decline_options,
     definition_by_code,
@@ -84,6 +85,7 @@ from consent_capture.service import (
     patients_missing_required,
     practice_settings,
     save_decline_reasons,
+    save_keep_red_reasons,
     save_practice_settings,
     signature_label,
 )
@@ -884,8 +886,8 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
     def decline(self) -> list[Response | Effect]:
         """Record that the patient declined a consent, or isn't eligible for it: a
         rejected consent with its rejection coding and a generated PDF stating the
-        outcome. Canvas treats it as asked and answered, so it clears the red button
-        and the chart banner.
+        outcome. It clears the red button and the chart banner unless the consent is
+        required and the reason is one the practice keeps red.
 
         Recorded with Canvas's RecordPatientConsent effect, which, unlike the FHIR
         API, stores the rejection reason on the consent. ``reason_system`` /
@@ -1033,6 +1035,10 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                         "pdf": True,
                         "reason": reason["display"] if reason else "",
                         "ineligible": ineligible,
+                        # Still due: the button stays red and the banner stays on.
+                        "keeps_due": bool(
+                            definition.required and reason and reason.get("keep_red")
+                        ),
                     },
                 },
                 status_code=HTTPStatus.OK,
@@ -1561,10 +1567,13 @@ class ConsentAdminApi(StaffSessionAuthMixin, SimpleAPI):
         reasons = clean_decline_reasons(body.get("decline_reasons"))
         if reasons is not None:
             save_decline_reasons(reasons)
+        keep_red = clean_keep_red_reasons(body.get("keep_red_reasons"))
+        if keep_red is not None:
+            save_keep_red_reasons(keep_red)
         staff_id = self.request.headers.get("canvas-logged-in-user-id", "")
         log.info(
-            "ConsentAdminApi: practice settings saved by staff %s: %s, decline reasons %s"
-            % (staff_id or "unknown", saved, reasons)
+            "ConsentAdminApi: practice settings saved by staff %s: %s, decline reasons %s,"
+            " keep red %s" % (staff_id or "unknown", saved, reasons, keep_red)
         )
         return [
             JSONResponse(

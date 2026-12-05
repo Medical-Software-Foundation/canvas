@@ -403,6 +403,8 @@
           <div class="capgroup">
             <div class="trow"><div class="tmain" style="cursor:default"><div class="tt">Reasons staff can choose</div><div class="td">Check the reasons staff can choose when they decline a consent. To add a reason, add a coding under <b>Patient consent rejection codings</b> in admin settings.</div>
               <div class="acc-opts" id="reasonOpts"></div><div class="td" id="ineligibleHint" style="margin-top:10px"></div></div></div>
+            <div class="trow"><div class="tmain" style="cursor:default"><div class="tt">Keep the Consents button red</div><div class="td">A required consent declined for a checked reason keeps the <b>Consents</b> button red and the banner on the chart until consent is recorded. A decline for an unchecked reason clears both.</div>
+              <div class="acc-opts" id="keepRedOpts"></div><div class="td" id="keepRedHint" style="margin-top:10px"></div></div></div>
           </div>
         </div>
       </div></div>
@@ -424,7 +426,11 @@
     function chosenReasons(codings) {
       return codings.filter(function (c) { return c.chosen; }).map(function (c) { return { system: c.system, code: c.code, display: c.display }; });
     }
+    function keepRedReasons(codings) {
+      return codings.filter(function (c) { return c.keep_red; }).map(function (c) { return { system: c.system, code: c.code, display: c.display }; });
+    }
     PRACTICE.decline_reasons = chosenReasons(DECLINE_CODINGS);
+    PRACTICE.keep_red_reasons = keepRedReasons(DECLINE_CODINGS);
     var CODINGS = [];   // every consent coding in Canvas (sidebar + equivalents picker)
 
     var TYPE_LABELS = { yes_no: 'Yes / No', acknowledge: 'Acknowledge', text: 'Free text' };
@@ -897,6 +903,26 @@
       el('ineligibleHint').innerHTML = ineligibleCoding()
         ? '<b>Ineligible</b> shows as its own choice next to <b>Decline</b>, on consents with <b>Allow marking ineligible</b> turned on.'
         : 'To offer <b>Ineligible</b>, add a coding named Ineligible under <b>Patient consent rejection codings</b> in admin settings.';
+      renderKeepRedOpts();
+    }
+    // Every coding but Ineligible, including ones staff can't choose (portal declines).
+    function isKeptRed(c) { return ps.form.keep_red_reasons.some(function (r) { return sameCoding(r, c); }); }
+    function renderKeepRedOpts() {
+      var box = el('keepRedOpts'); box.innerHTML = '';
+      var list = DECLINE_CODINGS.filter(function (c) { return !c.ineligible; });
+      if (!list.length) box.appendChild(mk('span', 'td', 'No rejection codings are set up yet.'));
+      list.forEach(function (c) {
+        var lab = document.createElement('label'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = isKeptRed(c);
+        cb.addEventListener('change', function () {
+          ps.form.keep_red_reasons = ps.form.keep_red_reasons.filter(function (r) { return !sameCoding(r, c); });
+          if (cb.checked) ps.form.keep_red_reasons.push({ system: c.system, code: c.code, display: c.display });
+          renderPractice();
+        });
+        lab.appendChild(cb); lab.appendChild(document.createTextNode(' ' + c.display)); box.appendChild(lab);
+      });
+      var hint = el('keepRedHint');
+      hint.classList.toggle('hidden', !ineligibleCoding());
+      hint.innerHTML = 'A consent marked <b>Ineligible</b> always clears the button.';
     }
     el('psDiscard').addEventListener('click', function () { if (ps.saving) return; ps.form = JSON.parse(ps.saved); renderPractice(); });
     el('psSave').addEventListener('click', function () {
@@ -908,6 +934,7 @@
           if (d && d.ok) {
             if (d.decline_reasons) DECLINE_CODINGS = d.decline_reasons;
             PRACTICE = d.settings; PRACTICE.decline_reasons = chosenReasons(DECLINE_CODINGS);
+            PRACTICE.keep_red_reasons = keepRedReasons(DECLINE_CODINGS);
             ps.form = JSON.parse(JSON.stringify(PRACTICE)); ps.saved = JSON.stringify(PRACTICE);
             if (state.form) renderCapture();
           }

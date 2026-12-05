@@ -69,6 +69,13 @@ FUTURE = datetime(2999, 1, 1, tzinfo=timezone.utc)
 PAST = datetime(2000, 1, 1, tzinfo=timezone.utc)
 
 
+def _held(patient_id, expired=None, state="accepted", reason=None):
+    """A row as ``_patients_with_active_consent_pair`` reads it: patient, dates, state,
+    and the rejection reason's (system, code, display)."""
+    system, code, display = reason or (None, None, None)
+    return (patient_id, EFF, expired, state, system, code, display)
+
+
 class TestAcceptedStatus:
     def test_empty_inputs_return_empty_map(self):
         assert accepted_status("", ["a"]) == {}
@@ -147,11 +154,12 @@ class TestAcceptedCodes:
 
 def _stub_pair_rows(mock_pc, rows):
     # rows are (system, code, effective_date, expired_date[, state[, rejection
-    # reason]]), newest-first. A row without a state is an accepted consent.
+    # reason[, rejection system, rejection code]]]), newest-first. A row without a
+    # state is an accepted consent; missing rejection fields read as None.
     rows = [r if len(r) >= 5 else tuple(r) + ("accepted",) for r in rows]
     (
         mock_pc.objects.filter.return_value.values_list.return_value.order_by.return_value
-    ) = [r if len(r) == 6 else tuple(r) + (None,) for r in rows]
+    ) = [tuple(r) + (None,) * (8 - len(r)) for r in rows]
 
 
 class TestAcceptedStatusPairs:
@@ -171,9 +179,11 @@ class TestAcceptedStatusPairs:
             ])
             assert result == {
                 ("Universal_Written_Consent", ""): {
-                    "status": "active", "effective_date": "2026-01-02", "expired_date": "", "reason": ""},
+                    "status": "active", "effective_date": "2026-01-02", "expired_date": "", "reason": "",
+                    "reason_key": None},
                 ("INTERNAL", "verbal"): {
-                    "status": "expired", "effective_date": "2026-01-02", "expired_date": "2000-01-01", "reason": ""},
+                    "status": "expired", "effective_date": "2026-01-02", "expired_date": "2000-01-01", "reason": "",
+                    "reason_key": None},
             }
             # Queries all of the patient's recorded consents (pairs filtered in Python).
             assert mock_pc.objects.filter.mock_calls[0] == call(
@@ -326,8 +336,8 @@ class TestPatientsMissingRequired:
         defs = [self._defn("u", True), self._defn("r", True), self._defn("o", False)]
         # Most-recent accepted rows per code (newest-first per patient).
         rows = {
-            "u": [("p1", EFF, None), ("p2", EFF, None)],   # p1, p2 active
-            "r": [("p1", EFF, None), ("p2", EFF, PAST)],   # p1 active, p2 expired
+            "u": [_held("p1", None), _held("p2", None)],   # p1, p2 active
+            "r": [_held("p1", None), _held("p2", PAST)],   # p1 active, p2 expired
         }
 
         def filter_side_effect(**kwargs):
@@ -337,7 +347,9 @@ class TestPatientsMissingRequired:
 
         with patch(f"{MODULE}.active_definitions", return_value=defs), patch(
             f"{MODULE}.Patient"
-        ) as mp, patch(f"{MODULE}.PatientConsent") as mpc:
+        ) as mp, patch(f"{MODULE}.PatientConsent") as mpc, patch(
+            f"{MODULE}.keep_red_reason_keys", return_value=set()
+        ):
             mp.objects.filter.return_value.exclude.return_value.values_list.return_value.iterator.return_value = ["p1", "p2", "p3"]
             mpc.objects.filter.side_effect = filter_side_effect
             result = patients_missing_required()
@@ -399,7 +411,7 @@ class TestEquivalence:
         )
         holders = {
             ("INTERNAL", "universal-verbal"): [],                       # nobody
-            ("Universal_Written_Consent", ""): [("p1", EFF, None)],     # p1 satisfied via equivalent
+            ("Universal_Written_Consent", ""): [_held("p1", None)],     # p1 satisfied via equivalent
         }
 
         def filter_side_effect(**kwargs):
@@ -410,7 +422,9 @@ class TestEquivalence:
 
         with patch(f"{MODULE}.active_definitions", return_value=[d]), patch(
             f"{MODULE}.Patient"
-        ) as mp, patch(f"{MODULE}.PatientConsent") as mpc:
+        ) as mp, patch(f"{MODULE}.PatientConsent") as mpc, patch(
+            f"{MODULE}.keep_red_reason_keys", return_value=set()
+        ):
             mp.objects.filter.return_value.exclude.return_value.values_list.return_value.iterator.return_value = ["p1", "p2"]
             mpc.objects.filter.side_effect = filter_side_effect
             result = patients_missing_required()
@@ -613,8 +627,14 @@ class TestDeclinedConsents:
                       questions=[], required=False, allow_device_signature=None)
         assert service._picker_item(d, {}, True)["allow_device_signature"] is False
 
-    def test_declined_required_is_not_incomplete(self):
-        items = [{"required": True, "on_file": False, "status": "declined"}]
+    def test_declined_kept_red_is_still_incomplete(self):
+        # Drives the banner: a decline whose reason is kept red keeps it on the chart.
+        items = [{"required": True, "on_file": False, "status": "declined", "keeps_due": True}]
+        with patch(f"{MODULE}.picker_items", return_value=items):
+            assert has_incomplete_required("p1") is True
+
+    def test_declined_not_kept_red_is_not_incomplete(self):
+        items = [{"required": True, "on_file": False, "status": "declined", "keeps_due": False}]
         with patch(f"{MODULE}.picker_items", return_value=items):
             assert has_incomplete_required("p1") is False
 
@@ -636,12 +656,67 @@ class TestDeclinedConsents:
     def test_patients_with_active_pair_counts_declines(self):
         with patch(f"{MODULE}.PatientConsent") as mock_pc:
             qs = mock_pc.objects.filter.return_value.values_list.return_value.order_by.return_value
-            qs.iterator.return_value = [("p1", EFF, None)]
+            qs.iterator.return_value = [_held("p1", None)]
             now = datetime.now(timezone.utc)
             assert service._patients_with_active_consent_pair("s", "c", now) == {"p1"}
             assert mock_pc.objects.filter.mock_calls[0] == call(
                 category__system="s", category__code="c", state__in=RECORDED
             )
+
+    def test_patients_with_active_pair_kept_red_decline_is_still_due(self):
+        refused = ("INTERNAL", "refused", "Refused")
+        unable = ("INTERNAL", "unable_to_consent", "Unable to consent")
+        ineligible = ("INTERNAL", "ineligible", "Ineligible")
+        keep_red = {("INTERNAL", "refused", ""), ("INTERNAL", "ineligible", "")}
+        with patch(f"{MODULE}.PatientConsent") as mock_pc:
+            qs = mock_pc.objects.filter.return_value.values_list.return_value.order_by.return_value
+            qs.iterator.return_value = [
+                _held("p1", state="rejected", reason=refused),            # kept red: still due
+                _held("p2", state="rejected", reason=unable),             # not kept red: settled
+                _held("p3", state="rejected", reason=ineligible),         # Ineligible always settles
+                _held("p4", state="accepted"),                            # accepted: settled
+                _held("p5", state="rejected_via_patient_portal", reason=refused),  # portal decline, kept red
+            ]
+            now = datetime.now(timezone.utc)
+            tested = service._patients_with_active_consent_pair("s", "c", now, keep_red)
+        assert tested == {"p2", "p3", "p4"}
+
+    def test_patients_with_active_pair_newest_row_wins_over_kept_red(self):
+        # Rows are newest-first per patient: a later acceptance settles an earlier
+        # kept-red decline, and a later kept-red decline reopens an earlier acceptance.
+        refused = ("INTERNAL", "refused", "Refused")
+        keep_red = {("INTERNAL", "refused", "")}
+        with patch(f"{MODULE}.PatientConsent") as mock_pc:
+            qs = mock_pc.objects.filter.return_value.values_list.return_value.order_by.return_value
+            qs.iterator.return_value = [
+                _held("p1", state="accepted"),
+                _held("p1", state="rejected", reason=refused),
+                _held("p2", state="rejected", reason=refused),
+                _held("p2", state="accepted"),
+            ]
+            now = datetime.now(timezone.utc)
+            tested = service._patients_with_active_consent_pair("s", "c", now, keep_red)
+        assert tested == {"p1"}
+
+    def test_patients_missing_required_keeps_kept_red_declines(self):
+        defn = MagicMock(code="u", system="s", required=True, satisfied_by=[])
+        refused = ("INTERNAL", "refused", "Refused")
+        unable = ("INTERNAL", "unable_to_consent", "Unable to consent")
+        with patch(f"{MODULE}.active_definitions", return_value=[defn]), patch(
+            f"{MODULE}.Patient"
+        ) as mp, patch(f"{MODULE}.PatientConsent") as mpc, patch(
+            f"{MODULE}.keep_red_reason_keys", return_value={("INTERNAL", "refused", "")}
+        ) as mkeep:
+            mp.objects.filter.return_value.exclude.return_value.values_list.return_value.iterator.return_value = ["p1", "p2", "p3"]
+            mpc.objects.filter.return_value.values_list.return_value.order_by.return_value.iterator.return_value = [
+                _held("p1", state="rejected", reason=refused),
+                _held("p2", state="rejected", reason=unable),
+                _held("p3", state="accepted"),
+            ]
+            tested = patients_missing_required()
+        # The banner stays for p1 (declined as Refused, kept red); p2 and p3 are settled.
+        assert tested == {"p1"}
+        assert mkeep.mock_calls == [call()]  # read once, not per pair
 
 
 class TestSignatureDetail:
@@ -757,7 +832,17 @@ class TestReviewFixesService:
         assert service.is_required_and_due({"required": True, "on_file": False, "status": "needed"}) is True
         assert service.is_required_and_due({"required": True, "on_file": False, "status": "expired"}) is True
         assert service.is_required_and_due({"required": True, "on_file": True, "status": "on_file"}) is False
+        # A decline clears it unless the practice keeps its reason red.
         assert service.is_required_and_due({"required": True, "on_file": False, "status": "declined"}) is False
+        assert service.is_required_and_due(
+            {"required": True, "on_file": False, "status": "declined", "keeps_due": False}
+        ) is False
+        assert service.is_required_and_due(
+            {"required": True, "on_file": False, "status": "declined", "keeps_due": True}
+        ) is True
+        assert service.is_required_and_due(
+            {"required": False, "on_file": False, "status": "declined", "keeps_due": True}
+        ) is False
         assert service.is_required_and_due({"required": False, "on_file": False, "status": "needed"}) is False
 
     def test_practice_settings_only_true_turns_on(self):
@@ -902,6 +987,99 @@ class TestDeclineOptions:
             call(key="practice", decline_reasons_set=True, decline_reasons=[{"system": "S", "code": "r"}])
         ]
 
+    def test_keep_red_reasons_none_by_default(self):
+        mock_ps = MagicMock()
+        mock_ps.objects.filter.return_value.values_list.return_value.first.return_value = None
+        with patch("consent_capture.service.ConsentPracticeSettings", mock_ps):
+            assert service.keep_red_reason_keys() == set()
+        assert mock_ps.objects.filter.return_value.values_list.mock_calls[0] == call("keep_red_reasons", flat=True)
+
+    def test_keep_red_reasons_read_as_keys(self):
+        mock_ps = MagicMock()
+        mock_ps.objects.filter.return_value.values_list.return_value.first.return_value = [
+            {"system": "INTERNAL", "code": "refused", "display": "Refused"}, "junk",
+        ]
+        displayed = [{"system": "INTERNAL", "code": "refused", "display": "Refused"}]
+        with patch("consent_capture.service.ConsentPracticeSettings", mock_ps):
+            assert service.keep_red_reason_keys(displayed) == {("INTERNAL", "refused", "")}
+
+    def test_keep_red_hidden_reason_stops_counting(self):
+        # Refused was checked, then hidden in admin settings: no checkbox is left to
+        # clear it, so it no longer keeps the button red.
+        mock_ps = MagicMock()
+        mock_ps.objects.filter.return_value.values_list.return_value.first.return_value = [
+            {"system": "INTERNAL", "code": "refused", "display": "Refused"},
+            {"system": "INTERNAL", "code": "unable_to_consent", "display": "Unable to consent"},
+        ]
+        displayed = [{"system": "INTERNAL", "code": "unable_to_consent", "display": "Unable to consent"}]
+        with patch("consent_capture.service.ConsentPracticeSettings", mock_ps), patch(
+            "consent_capture.service.rejection_codings", return_value=displayed
+        ) as mock_rc:
+            tested = service.keep_red_reason_keys()
+        assert tested == {("INTERNAL", "unable_to_consent", "")}
+        assert mock_rc.mock_calls == [call()]
+
+    def test_keep_red_nothing_saved_skips_the_codings_query(self):
+        mock_ps = MagicMock()
+        mock_ps.objects.filter.return_value.values_list.return_value.first.return_value = None
+        with patch("consent_capture.service.ConsentPracticeSettings", mock_ps), patch(
+            "consent_capture.service.rejection_codings"
+        ) as mock_rc:
+            assert service.keep_red_reason_keys() == set()
+        assert mock_rc.mock_calls == []
+
+    def test_decline_options_flag_keep_red_never_ineligible(self):
+        keep = {("INTERNAL", "refused", ""), ("INTERNAL", "ineligible", "")}
+        with patch("consent_capture.service.rejection_codings", return_value=self.CODINGS), self._saved(None), patch(
+            "consent_capture.service.keep_red_reason_keys", return_value=keep
+        ):
+            out = service.decline_options()
+        assert {c["code"]: c["keep_red"] for c in out["codings"]} == {
+            "ineligible": False, "REJECT_VIA_PORTAL": False, "refused": True,
+        }
+        # The Reason list carries it too, for the decline screen's note.
+        assert [(r["code"], r["keep_red"]) for r in out["reasons"]] == [("refused", True)]
+
+    def test_clean_keep_red_reasons_drops_ineligible_and_unknown(self):
+        with patch("consent_capture.service.rejection_codings", return_value=self.CODINGS):
+            assert service.clean_keep_red_reasons("nope") is None
+            assert service.clean_keep_red_reasons([
+                {"system": "INTERNAL", "code": "refused"}, {"system": "INTERNAL", "code": "ineligible"},
+                {"system": "INTERNAL", "code": "REJECT_VIA_PORTAL"}, {"system": "X", "code": "gone"},
+            ]) == [
+                {"system": "INTERNAL", "code": "refused", "display": "Refused"},
+                {"system": "INTERNAL", "code": "REJECT_VIA_PORTAL", "display": "Rejected via Patient Portal"},
+            ]
+
+    def test_save_keep_red_reasons_upserts(self):
+        mock_ps = MagicMock()
+        mock_ps.objects.filter.return_value.update.return_value = 0
+        with patch("consent_capture.service.ConsentPracticeSettings", mock_ps):
+            service.save_keep_red_reasons([{"system": "S", "code": "r"}])
+        assert mock_ps.objects.create.mock_calls == [
+            call(key="practice", keep_red_reasons=[{"system": "S", "code": "r"}])
+        ]
+
+    def test_save_keep_red_reasons_updates_existing_row(self):
+        mock_ps = MagicMock()
+        mock_ps.objects.filter.return_value.update.return_value = 1
+        with patch("consent_capture.service.ConsentPracticeSettings", mock_ps):
+            service.save_keep_red_reasons([])
+        assert mock_ps.objects.filter.return_value.update.mock_calls == [call(keep_red_reasons=[])]
+        assert mock_ps.objects.create.mock_calls == []
+
+    def test_picker_items_pass_the_keep_red_reasons(self):
+        defn = MagicMock(code="c", system="S", display="C", verbiage="", method_enabled=True, obtained_by_enabled=True,
+                         capacity_enabled=False, method_options=[], questions=[], required=True,
+                         allow_device_signature=False, allow_ineligible=False, satisfied_by=[])
+        with patch(f"{MODULE}.active_definitions", return_value=[defn]), patch(f"{MODULE}.PatientConsent") as mock_pc, patch(
+            f"{MODULE}.keep_red_reason_keys", return_value={("INTERNAL", "refused", "")}
+        ):
+            _stub_pair_rows(mock_pc, [("S", "c", EFF, None, "rejected", "Refused", "INTERNAL", "refused")])
+            items = service.picker_items("p1")
+        assert items[0]["status"] == "declined" and items[0]["keeps_due"] is True
+        assert service.is_required_and_due(items[0]) is True
+
     def test_ineligible_record_flagged(self):
         with patch(f"{MODULE}.PatientConsent") as mock_pc, patch(f"{MODULE}.ConsentCaptureDetail") as mock_ccd:
             mock_pc.objects.filter.return_value.values_list.return_value.order_by.return_value = [
@@ -928,6 +1106,71 @@ class TestPickerItemIneligibleAfterReload:
     def test_other_decline_reason_is_not_ineligible(self):
         item = service._picker_item(self._defn(), {"status": "declined", "reason": "Refused"}, True)
         assert item["ineligible"] is False and item["reason"] == "Refused"
+
+    KEEP = frozenset({("INTERNAL", "refused", ""), ("INTERNAL", "unable_to_consent", "")})
+
+    def _declined(self, code, display):
+        return {"status": "declined", "reason": display,
+                "reason_key": service.reason_key("INTERNAL", code, display)}
+
+    def test_kept_red_reasons_stay_due(self):
+        for code, display in (("refused", "Refused"), ("unable_to_consent", "Unable to consent")):
+            item = service._picker_item(self._defn(), self._declined(code, display), True, self.KEEP)
+            assert item["keeps_due"] is True, display
+            assert service.is_required_and_due(item) is True, display
+
+    def test_unchecked_reason_clears(self):
+        item = service._picker_item(
+            self._defn(), self._declined("REJECT_VIA_PORTAL", "Rejected via Patient Portal"), True, self.KEEP
+        )
+        assert item["keeps_due"] is False
+        assert service.is_required_and_due(item) is False
+
+    def test_decline_without_reason_clears(self):
+        item = service._picker_item(self._defn(), {"status": "declined", "reason": "", "reason_key": None}, True, self.KEEP)
+        assert service.is_required_and_due(item) is False
+
+    def test_nothing_kept_red_by_default(self):
+        item = service._picker_item(self._defn(), self._declined("refused", "Refused"), True)
+        assert service.is_required_and_due(item) is False
+
+    def test_optional_consent_never_kept_red(self):
+        optional = self._defn()
+        optional.required = False
+        item = service._picker_item(optional, self._declined("refused", "Refused"), True, self.KEEP)
+        assert item["keeps_due"] is False
+
+    def test_equivalents_settling_decline_wins_over_kept_red(self):
+        # Declined on two equivalent codings: once for a kept-red reason, once not.
+        # The settling decline wins, whatever the order, as in the banner backfill.
+        kept = self._declined("refused", "Refused")
+        settles = self._declined("REJECT_VIA_PORTAL", "Rejected via Patient Portal")
+        for a, b in ((kept, settles), (settles, kept)):
+            freshness = {("A", "a"): a, ("B", "b"): b}
+            tested = service._combined_status(freshness, {("A", "a"), ("B", "b")}, self.KEEP)
+            assert tested is settles
+
+    def test_equivalents_active_still_wins(self):
+        active = {"status": "active"}
+        freshness = {("A", "a"): self._declined("refused", "Refused"), ("B", "b"): active}
+        assert service._combined_status(freshness, {("A", "a"), ("B", "b")}, self.KEEP) is active
+
+    def test_equivalents_kept_red_decline_beats_expired(self):
+        kept = self._declined("refused", "Refused")
+        freshness = {("A", "a"): {"status": "expired"}, ("B", "b"): kept}
+        assert service._combined_status(freshness, {("A", "a"), ("B", "b")}, self.KEEP) is kept
+
+    def test_ineligible_never_kept_red(self):
+        keep = self.KEEP | {("INTERNAL", "ineligible", "")}
+        item = service._picker_item(self._defn(), self._declined("ineligible", " ineligible "), True, keep)
+        assert item["keeps_due"] is False
+        assert service.is_required_and_due(item) is False
+
+    def test_status_pairs_carry_the_reason_key(self):
+        with patch(f"{MODULE}.PatientConsent") as mock_pc:
+            _stub_pair_rows(mock_pc, [("S", "c", EFF, None, "rejected", "Refused", "INTERNAL", "refused")])
+            out = accepted_status_pairs("p1", [("S", "c")])
+        assert out[("S", "c")]["reason_key"] == ("INTERNAL", "refused", "")
 
     def test_accepted_consent_has_no_reason(self):
         item = service._picker_item(self._defn(), {"status": "active", "reason": ""}, True)

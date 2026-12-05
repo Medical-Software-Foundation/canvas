@@ -157,13 +157,21 @@ open the box on **Type** when typed signatures are accepted; touch screens open 
 
 The Consents list has a checkbox on every Required and Optional consent, a **Select
 all** at the top and in each section, and **Start (N)**. Staff choose each consent's
-method (only the methods it offers; Written only when it can be signed on the
-device), answer **Who is giving consent?**, capacity and the effective date once,
+method (only the methods it offers; a Written consent that can be signed on the device
+shows **Sign on device** | **Camera or upload** below it, with **Sign on device** selected), answer **Who is giving consent?**, capacity and the effective date once,
 and hand the device over. The signer goes through "Consent 1 of N" with **Accept
 and Sign** or **Skip**, and **Review consents** shows each one's status with **Sign now** and
 **Decline** for anything unfinished. **Record Consents (N)** records only the
 finished ones, each with its own signature, PDF and FHIR `Consent`; the rest stay
-Needed. With **Allow reusing a signature** on, later consents offer the signer's
+Needed. Written consents not signed on the device skip the signer: on **Review consents** staff use
+**Add document** (the same camera and upload screens as one consent), and the PDF is
+sent with the rest at **Record Consents (N)**. With nothing to sign on the device, the
+hand-off is skipped. **Start (1)** with a single consent selected opens
+the same flow as selecting that consent's name.
+
+The **×** closes the window from every screen. On the list, the done screens and the
+viewer it closes at once; anywhere else it asks **Close without recording?** first
+(**Keep working** / **Close**). With **Allow reusing a signature** on, later consents offer the signer's
 first signature for them to accept. The PDF notes "Signer applied the signature
 from an earlier consent in this session and accepted this consent separately."
 
@@ -191,11 +199,24 @@ FHIR API, because the FHIR API can't set a rejection reason. The reason lands on
 Canvas's own consent record, the same place a decline recorded on the patient's
 profile tab keeps it, so reports see both.
 
-A declined or Ineligible consent counts as asked and answered: it clears the red
-button and the banner and shows as **Declined** or **Ineligible** under On File,
-with its reason (also for declines recorded on the profile tab). It stays in the
-Consents list with a gray tag, so it can be recorded later if the patient changes
-their mind. It has no method on its PDF or record, since nothing was signed.
+A declined or Ineligible consent shows as **Declined** or **Ineligible** under On
+File, with its reason (also for declines recorded on the profile tab). It stays in
+the Consents list with a gray tag, so it can be recorded later if the patient
+changes their mind. It has no method on its PDF or record, since nothing was signed.
+
+A declined consent counts as asked and answered and clears the red button and the
+banner, unless its reason is checked under **Keep the Consents button red** on the
+Practice settings tab. A required consent declined for a checked reason stays due:
+the button stays red, the banner stays on the chart, and it counts in the Required
+number, so providers know to get consent another way. The reason is matched by its
+coding, so declines recorded on the profile tab or in the patient portal follow the
+same setting. A decline with no reason, an Ineligible consent, and a declined
+optional consent always clear it.
+
+> **Upgrade note (1.42.0).** Adds **Keep the Consents button red** to the Practice
+> settings tab. No reason is checked after upgrading, so declines clear the button
+> and the banner as before until a practice checks one. After checking or clearing a
+> reason, run **Refresh Consent Banners** so existing declines get or lose the banner.
 
 > **Upgrade note (1.40.0).** Needs SDK 0.248.0 (the `RecordPatientConsent`
 > effect). To offer **Ineligible**, add a coding named "Ineligible" under **Patient
@@ -255,7 +276,8 @@ next relevant event — or immediately via the **backfill** page below.
 Settings) reconciles the banner across **all active patients** on demand:
 **Preview Changes** reports how many banners would be added/removed without changing
 anything; **Apply Changes** commits it. Use it after configuring a new required
-consent so existing patients get the banner without waiting for an event — or, when
+consent, or after changing **Keep the Consents button red**, so existing patients get
+the banner without waiting for an event — or, when
 `CONSENT_BANNERS_ENABLED` is off, to clear every existing banner in one pass.
 
 ---
@@ -302,6 +324,12 @@ it exists and is checked, it's offered as its own **Ineligible** choice, not in
 the Reason list, on consents with **Allow marking ineligible** turned on (a switch
 under **At capture**, off by default). Without it, the switch is grayed out and
 says what's missing.
+
+**Keep the Consents button red** lists every rejection coding except Ineligible,
+including "Rejected via Patient Portal", with nothing checked by default. A
+required consent declined for a checked reason keeps the button red and the banner
+on the chart until consent is recorded. A checked reason that is later hidden in admin
+settings stops keeping the button red.
 
 > **"Show in the consent modal" gates *recording*, not display.** A consent that's
 > already on file still appears under **On File** even if the modal toggle is off.
