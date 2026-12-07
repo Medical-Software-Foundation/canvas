@@ -410,12 +410,17 @@ def round_title(rule: ProviderAvailabilityRule) -> str:
 
 
 def round_location_ids(provider_id: str) -> list[str]:
-    """Where a provider's rounds book: their primary practice location.
+    """Where a provider's rounds book: their primary practice location, when it is active.
 
-    Falls back to the first active location when the provider has none set, so a
-    round is still bookable; an instance with no active location returns [].
+    Falls back to the first active location when the provider has none set, or theirs
+    is deactivated, so a round is still bookable and never at a closed location; an
+    instance with no active location returns [].
     """
-    loc_id = Staff.objects.filter(id=provider_id).values_list("primary_practice_location__id", flat=True).first()
+    loc_id = (
+        Staff.objects.filter(id=provider_id, primary_practice_location__active=True)
+        .values_list("primary_practice_location__id", flat=True)
+        .first()
+    )
     if loc_id:
         return [str(loc_id)]
     first = PracticeLocation.objects.filter(active=True).order_by("full_name").values_list("id", flat=True).first()

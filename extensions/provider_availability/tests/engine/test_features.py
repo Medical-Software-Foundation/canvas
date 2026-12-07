@@ -155,6 +155,21 @@ class TestAffectedItems:
         assert result["providers"][0]["count"] == 5
         assert len(result["providers"][0]["rows"]) == 2
 
+    def test_rows_under_the_cap_go_to_the_providers_listed_first(self):
+        rows = {"zed": [["a"], ["b"]], "able": [["c"], ["d"]]}
+        names = {"zed": {"name": "Ann Zed"}, "able": {"name": "Bob Able"}}
+        with patch(f"{MOD}._providers_with_schedules", return_value=["zed", "able"]), \
+             patch(f"{MOD}._override_rows", side_effect=lambda pid, _day: rows[pid]), \
+             patch(f"{MOD}.to_provider_naive", return_value=dt.datetime(2026, 10, 15)), \
+             patch(f"{MOD}.get_provider_displays", return_value=names), \
+             patch.object(features, "MAX_ROWS", 2):
+            result = features.affected_items("overrides", NOW)
+        assert [(p["name"], p["count"], p["rows"]) for p in result["providers"]] == [
+            ("Bob Able", 2, [["c"], ["d"]]),
+            ("Ann Zed", 2, []),
+        ]
+        assert result["total"] == 4
+
     def test_unknown_feature(self):
         with pytest.raises(ValueError):
             features.affected_items("rounding", NOW)

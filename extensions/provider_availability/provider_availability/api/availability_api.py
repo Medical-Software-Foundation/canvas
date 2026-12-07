@@ -616,6 +616,10 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         except ValueError:
             return [JSONResponse({"error": "start_date and end_date must be YYYY-MM-DD"}, status_code=HTTPStatus.BAD_REQUEST)]
 
+        denied = _check_view_access(self.request, self.secrets, provider_id)
+        if denied:
+            return denied
+
         location_id = params.get("location_id", "")
         visit_type = params.get("visit_type", "")
 
@@ -673,7 +677,10 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         visit_type = params.get("visit_type", "")
 
         schedulable_ids = get_schedulable_provider_ids()
-        all_rules = bookable_rules([r for r in get_all_rules() if r.provider_id in schedulable_ids])
+        access = _access(self.request, self.secrets)
+        all_rules = bookable_rules(
+            [r for r in get_all_rules() if r.provider_id in schedulable_ids and access.can_view(r.provider_id)]
+        )
 
         # Group by provider
         providers_with_slots: dict[str, int] = {}
@@ -2029,7 +2036,9 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         denied = _check_view_access(self.request, self.secrets, provider_id)
         if denied:
             return denied
-        explicit = get_provider_timezone(provider_id)
+        # With provider timezones off, every provider works in the practice timezone
+        # (tz_utils.provider_tz), so a saved one is not reported as theirs.
+        explicit = get_provider_timezone(provider_id) if is_feature_on("provider_timezones") else None
         return [JSONResponse({
             "provider_id": provider_id,
             "timezone": explicit or get_practice_timezone(),
@@ -2038,7 +2047,13 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
 
     @api.get("/provider-timezones/all")
     def get_all_provider_tzs(self) -> list[Response | Effect]:
-        """Return the explicitly-set timezones of the providers the caller can view."""
+        """Return the timezones in use for the providers the caller can view.
+
+        Empty while provider timezones are off: everyone uses the practice timezone,
+        and the saved ones come back when the switch is turned on again.
+        """
+        if not is_feature_on("provider_timezones"):
+            return [JSONResponse({"timezones": {}})]
         access = _access(self.request, self.secrets)
         tzs = {pid: tz for pid, tz in get_all_provider_timezones().items() if access.can_view(pid)}
         return [JSONResponse({"timezones": tzs})]

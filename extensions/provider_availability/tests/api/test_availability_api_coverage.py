@@ -2190,3 +2190,68 @@ def test_a_scheduler_grouped_only_with_themselves_sees_no_counts():
 
     assert Access("s", False, {"s"}, "none").can_view_others() is False
     assert Access("s", False, {"s", "p"}, "none").can_view_others() is True
+
+
+# ── "No access" means no access: open times and timezones ─────────────────
+
+
+class TestNoAccessOpenTimes:
+    DATES = {"start_date": "2026-03-01", "end_date": "2026-03-07"}
+
+    @patch(f"{MODULE}.get_rules_for_provider")
+    @patch(f"{MODULE}.resolve_provider_id", return_value=PROVIDER_ID)
+    def test_another_providers_open_slots_are_refused(self, _resolve, mock_rules):
+        handler = _make_handler(query_params={"provider_id": PROVIDER_ID, **self.DATES})
+        with patch(f"{MODULE}._access", return_value=_no_access()):
+            data, code = _parse(handler.get_available_slots()[0])
+        assert code == HTTPStatus.FORBIDDEN
+        assert "view availability for this provider" in data["error"]
+        assert mock_rules.mock_calls == []
+
+    @patch(f"{MODULE}.get_rules_for_provider", return_value=[])
+    @patch(f"{MODULE}.get_schedulable_provider_ids", return_value={"staff1"})
+    @patch(f"{MODULE}.resolve_provider_id", return_value="staff1")
+    def test_their_own_open_slots_are_allowed(self, _resolve, _sched, mock_rules):
+        handler = _make_handler(query_params={"provider_id": "staff1", **self.DATES})
+        with patch(f"{MODULE}._access", return_value=_no_access()):
+            data, code = _parse(handler.get_available_slots()[0])
+        assert code == HTTPStatus.OK
+        assert mock_rules.mock_calls == [call("staff1")]
+
+    @patch(f"{MODULE}.calculate_available_slots", return_value=[object()])
+    @patch(f"{MODULE}.get_schedulable_provider_ids", return_value={PROVIDER_ID, "staff1"})
+    @patch(f"{MODULE}.get_all_rules")
+    def test_available_providers_lists_only_themselves(self, mock_rules, _sched, mock_calc):
+        mock_rules.return_value = [
+            ProviderAvailabilityRule(id="r1", provider_id=PROVIDER_ID),
+            ProviderAvailabilityRule(id="r2", provider_id="staff1"),
+        ]
+        handler = _make_handler(query_params=dict(self.DATES))
+        with patch(f"{MODULE}._access", return_value=_no_access()):
+            data, code = _parse(handler.get_available_providers()[0])
+        assert code == HTTPStatus.OK
+        assert [p["provider_id"] for p in data["providers"]] == ["staff1"]
+        assert len(mock_calc.mock_calls) == 1
+
+
+class TestTimezonesWhileTheSwitchIsOff:
+    @patch(f"{MODULE}.get_practice_timezone", return_value="US/Eastern")
+    @patch(f"{MODULE}.get_provider_timezone", return_value="America/Chicago")
+    def test_one_provider_reports_the_practice_timezone(self, mock_get, _practice):
+        from provider_availability.engine import settings
+
+        settings.set_feature("provider_timezones", False)
+        data, code = _parse(_make_handler(query_params={"provider_id": PROVIDER_ID}).get_provider_tz()[0])
+        assert code == HTTPStatus.OK
+        assert (data["timezone"], data["explicit"]) == ("US/Eastern", False)
+        assert mock_get.mock_calls == []
+
+    @patch(f"{MODULE}.get_all_provider_timezones", return_value={PROVIDER_ID: "America/Chicago"})
+    def test_the_list_is_empty(self, mock_all):
+        from provider_availability.engine import settings
+
+        settings.set_feature("provider_timezones", False)
+        data, code = _parse(_make_handler().get_all_provider_tzs()[0])
+        assert code == HTTPStatus.OK
+        assert data["timezones"] == {}
+        assert mock_all.mock_calls == []

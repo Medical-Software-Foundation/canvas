@@ -144,6 +144,8 @@ class TestRoundLocation:
             staff.filter.return_value.values_list.return_value.first.return_value = "primary-loc"
             assert round_location_ids(PROVIDER_ID) == ["primary-loc"]
             assert locs.mock_calls == []
+        # Only an active primary location counts.
+        assert staff.filter.call_args.kwargs == {"id": PROVIDER_ID, "primary_practice_location__active": True}
 
     def test_falls_back_to_the_first_active_location(self):
         with patch(f"{MODULE}.Staff.objects") as staff, patch(f"{MODULE}.PracticeLocation.objects") as locs:

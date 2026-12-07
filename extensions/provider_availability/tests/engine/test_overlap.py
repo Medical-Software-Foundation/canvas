@@ -240,6 +240,25 @@ class TestOverrideOverlap:
         msg = check_rule_overlap(new_morning, existing_rules=[afternoon])
         assert msg and "Mon, Dec 7, 2026" in msg
 
+    def test_overrides_stopped_in_settings_no_longer_block_a_rule(self):
+        """Overrides turned off with "stop": the afternoon rule keeps 1-5 PM, so 10-12 fits."""
+        from provider_availability.engine import settings
+        from provider_availability.engine.models import DateOverride
+
+        settings.set_feature("overrides", False, keep_existing_overrides=False)
+        early = DateOverride(date=self.MONDAY, time_windows=[TimeWindow(start=time(11), end=time(17))])
+        afternoon = _rule("pm", 13, 17, overrides=[early])
+        assert check_rule_overlap(_rule("am", 10, 12), existing_rules=[afternoon]) is None
+
+    def test_overrides_kept_in_settings_still_block_a_rule(self):
+        from provider_availability.engine import settings
+        from provider_availability.engine.models import DateOverride
+
+        settings.set_feature("overrides", False, keep_existing_overrides=True)
+        early = DateOverride(date=self.MONDAY, time_windows=[TimeWindow(start=time(11), end=time(17))])
+        afternoon = _rule("pm", 13, 17, overrides=[early])
+        assert check_rule_overlap(_rule("am", 10, 12), existing_rules=[afternoon])
+
 
 
 class TestEveryWeekdayIsChecked:

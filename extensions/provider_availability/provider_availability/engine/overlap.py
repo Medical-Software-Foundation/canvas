@@ -10,6 +10,7 @@ from provider_availability.engine.models import (
     TimeWindow,
     date_in_pattern,
 )
+from provider_availability.engine.settings import applied_overrides
 from provider_availability.engine.storage import get_rules_for_provider
 
 
@@ -220,8 +221,12 @@ def _conflict_message(conflicts: dict[int, tuple[TimeWindow, TimeWindow]], exist
 
 
 def _hours_on(rule: ProviderAvailabilityRule, day: date) -> list[TimeWindow]:
-    """The hours a rule actually keeps on one date: its override for that date, else its schedule."""
-    for o in rule.date_overrides:
+    """The hours a rule actually keeps on one date: its override for that date, else its schedule.
+
+    Only overrides that still apply count: with overrides switched off and stopped,
+    the rule keeps its regular hours.
+    """
+    for o in applied_overrides(rule):
         if o.date == day:
             return [] if o.is_closed else list(o.time_windows)
     if rule.effective_start and day < rule.effective_start:
@@ -267,8 +272,9 @@ def _override_conflict(
     """A date override on rule ``a`` whose hours overlap rule ``b``'s hours that day.
 
     ``saved`` is the saved rule the message names, whichever side the override is on.
+    Overrides that no longer apply are left out, as in _hours_on.
     """
-    for o in a.date_overrides:
+    for o in applied_overrides(a):
         if o.is_closed:
             continue
         for ow in _hours_on(b, o.date):

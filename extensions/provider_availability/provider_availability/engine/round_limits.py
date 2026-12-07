@@ -77,13 +77,15 @@ def round_at(
             return None
         rules = get_rules_for_provider(provider_id)
     tz = tz or provider_tz(provider_id)
-    local = when.astimezone(tz).replace(tzinfo=None) if when.tzinfo else when
     for rule in rules:
         if not rule.is_round or not rule.is_active:
             continue
+        # The rule's own timezone when it has one, as event_sync draws it.
+        rule_tz = ZoneInfo(rule.timezone) if rule.timezone else tz
+        local = when.astimezone(rule_tz).replace(tzinfo=None) if when.tzinfo else when
         for window in _windows_on(rule, local.date()):
             if window.start <= local.time() < window.end:
-                start, end = _occurrence_utc(local.date(), window, tz)
+                start, end = _occurrence_utc(local.date(), window, rule_tz)
                 return rule, start, end
     return None
 
@@ -285,22 +287,24 @@ def recount_previous(note: dict[str, Any], counted: set[tuple[str, datetime, dat
 def refresh_provider(provider_id: str, now: datetime | None = None) -> list[Effect]:
     """Rebuild a provider's "Round full" events after their rounds change.
 
-    Every future "Round full" event is removed, then each round occurrence in the
-    next REFRESH_DAYS that is at its limit gets one again. One query reads the
-    booked visits, and they are counted per occurrence here, so the work follows
-    the bookings rather than the length of the horizon.
+    Every future "Round full" event is removed, then each round occurrence at its
+    limit gets one again. The recount covers the next REFRESH_DAYS, and reaches
+    further when an existing "Round full" event does, so a full round months out
+    is rebuilt rather than reopened. One query reads the booked visits, and they
+    are counted per occurrence here, so the work follows the bookings rather than
+    the length of the horizon.
     """
     now = now or datetime.now(UTC)
     provider_name = resolve_provider_name(provider_id)
-    effects: list[Effect] = [
-        EventEffect(event_id=str(evt.id)).delete() for evt in _full_events(provider_id, provider_name=provider_name)
-    ]
+    existing = _full_events(provider_id, provider_name=provider_name)
+    effects: list[Effect] = [EventEffect(event_id=str(evt.id)).delete() for evt in existing]
+    horizon = max([now + timedelta(days=REFRESH_DAYS), *(evt.ends_at for evt in existing)])
     rounds = [r for r in get_rules_for_provider(provider_id) if r.is_round and r.is_active and r.max_visits]
     if not rounds or not rounds_drawn():
         return effects
     tz = provider_tz(provider_id)
     # A day back, so a round in progress counts the visits already behind it.
-    starts = _visits_qs(provider_id, now - timedelta(days=1), now + timedelta(days=REFRESH_DAYS)).values_list(
+    starts = _visits_qs(provider_id, now - timedelta(days=1), horizon).values_list(
         "start_time", flat=True
     )
     counts: dict[tuple[datetime, datetime], int] = {}

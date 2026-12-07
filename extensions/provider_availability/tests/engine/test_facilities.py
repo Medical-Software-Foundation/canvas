@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import pytest
 from canvas_sdk.v1.data.appointment import AppointmentProgressStatus
 
 from provider_availability.engine.facilities import (
@@ -49,6 +50,18 @@ class TestCheckRound:
         with patch(f"{MODULE}.active_facility_name", return_value="Apple Valley Care"):
             assert check_round(body, rounds_on=True) is None
         assert body == {"facility_id": FACILITY_ID, "facility_name": "Apple Valley Care", "max_visits": 6, "location_ids": []}
+
+    @pytest.mark.parametrize("limit", [None, "", " ", 1, 6, "6", 4.0])
+    def test_a_visit_limit_can_be_empty_or_a_whole_number(self, limit):
+        with patch(f"{MODULE}.active_facility_name", return_value="Apple Valley Care"):
+            assert check_round({"facility_id": FACILITY_ID, "max_visits": limit}, rounds_on=True) is None
+
+    @pytest.mark.parametrize("limit", [0, -2, "0", "ten", "4.5", 4.5, True, [4]])
+    def test_a_visit_limit_that_is_not_a_whole_number_of_1_or_more_is_refused(self, limit):
+        with patch(f"{MODULE}.active_facility_name", return_value="Apple Valley Care"):
+            assert check_round({"facility_id": FACILITY_ID, "max_visits": limit}, rounds_on=True) == (
+                "Visits per round must be a whole number of 1 or more, or left empty."
+            )
 
     def test_a_round_needs_an_active_facility(self):
         with patch(f"{MODULE}.active_facility_name", return_value=None):

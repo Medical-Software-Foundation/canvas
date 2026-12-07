@@ -122,7 +122,8 @@ class CSVImportAPI(StaffSessionAuthMixin, SimpleAPI):
         facility_map = _build_name_map(get_active_facilities()) if is_feature_on("facility_rounds") else None
 
         records, resolution_errors = build_records(
-            parsed.valid_rows, valid_staff_ids, location_map, visit_type_map, facility_map
+            parsed.valid_rows, valid_staff_ids, location_map, visit_type_map, facility_map,
+            holds_on=is_feature_on("holds"),
         )
 
         ok_records, overlap_errors = _split_overlapping(records)
@@ -185,6 +186,7 @@ class CSVImportAPI(StaffSessionAuthMixin, SimpleAPI):
         # Rounds are checked against Canvas again: the switch must still be on and
         # the facility still active, and the facility name comes from Canvas.
         rounds_on = is_feature_on("facility_rounds")
+        holds_on = is_feature_on("holds")
         for rec in records:
             # An import always creates new records with ids of their own, and has no
             # facility block rows, so a block is always time off.
@@ -196,6 +198,8 @@ class CSVImportAPI(StaffSessionAuthMixin, SimpleAPI):
                 problem = check_round(rec, rounds_on)
                 if problem:
                     return [JSONResponse({"error": f"{problem} Upload the file again."}, status_code=HTTPStatus.BAD_REQUEST)]
+            if rec.get("kind") == "rblock" and not holds_on and rec.get("hold_type") not in ("none", "", None):
+                return [JSONResponse({"error": "Holds are turned off in Settings. Upload the file again."}, status_code=HTTPStatus.BAD_REQUEST)]
         try:
             _, overlap_errors = _split_overlapping(records)
         except (KeyError, TypeError, ValueError):

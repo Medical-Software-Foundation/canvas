@@ -275,20 +275,18 @@ def affected_items(feature: str, now: dt.datetime | None = None) -> dict[str, An
                 by_provider[pid] = rows
 
     names = get_provider_displays(list(by_provider)) if by_provider else {}
-    providers: list[dict[str, Any]] = []
+    providers: list[dict[str, Any]] = [
+        {"provider_id": pid, "name": names.get(pid, {}).get("name", ""), "count": len(rows), "rows": rows}
+        for pid, rows in by_provider.items()
+    ]
+    # Sorted first, so the MAX_ROWS rows shown belong to the providers listed first.
+    providers.sort(key=lambda p: (p["name"].split(" ")[-1].lower(), p["name"].lower()))
     total = 0
     shown = 0
-    for pid, rows in by_provider.items():
-        total += len(rows)
-        keep = rows[: max(0, MAX_ROWS - shown)]
-        shown += len(keep)
-        providers.append({
-            "provider_id": pid,
-            "name": names.get(pid, {}).get("name", ""),
-            "count": len(rows),
-            "rows": keep,
-        })
-    providers.sort(key=lambda p: (p["name"].split(" ")[-1].lower(), p["name"].lower()))
+    for p in providers:
+        total += p["count"]
+        p["rows"] = p["rows"][: max(0, MAX_ROWS - shown)]
+        shown += len(p["rows"])
     return {"feature": feature, "total": total, "columns": columns, "providers": providers}
 
 

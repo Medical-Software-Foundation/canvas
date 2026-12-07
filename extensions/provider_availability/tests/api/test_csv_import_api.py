@@ -466,3 +466,44 @@ def test_commit_ignores_sent_ids_and_block_facilities():
     assert (rblock.facility_id, rblock.facility_name) == ("", "")
     assert block.id != 'x"),alert(1),("' and len(block.id) == 36
     assert rblock.id != "rb-1"
+
+
+# -- holds while the switch is off -------------------------------------------
+
+
+def test_validate_rejects_hold_rows_while_holds_are_off():
+    from provider_availability.engine import settings
+
+    settings.set_feature("holds", False)
+    handler = _handler()
+    csv = (
+        HEADER + "\n"
+        + "rblock,1234567890,,,monday,08:00,12:00,,,Same-day hold,same_day,,,,,weekly,1,2026-07-01,,\n"
+        + "rblock,1234567890,,,monday,12:00,13:00,,,Lunch,none,,,,,weekly,1,2026-07-01,,\n"
+    )
+    _set_upload(handler, csv)
+    with _patch_lookups(), patch(CSV_MODULE + ".check_rule_overlap", return_value=None):
+        body, _ = _parse(handler.validate_upload()[0])
+    assert body["rblock_count"] == 1
+    assert body["errors"][0]["errors"] == ["Holds are turned off in Settings."]
+
+
+def test_commit_refuses_holds_once_the_switch_is_off():
+    from provider_availability.engine import settings
+
+    settings.set_feature("holds", False)
+    hold = {
+        "kind": "rblock", "provider_id": "prov-1", "location_ids": [],
+        "weekly_schedule": {"monday": [{"start": "08:00", "end": "12:00"}]},
+        "time_windows": [], "recurrence_frequency": "weekly", "recurrence_interval": 1,
+        "reason": "Same-day hold", "hold_type": "same_day", "effective_start": None,
+        "effective_end": None, "is_active": True,
+    }
+    handler = _commit_handler([hold])
+    with patch(CSV_MODULE + "._check_write_access", return_value=None), \
+         patch(CSV_MODULE + ".get_active_staff_ids", return_value={"prov-1"}), \
+         patch(CSV_MODULE + ".save_recurring_block") as mock_save:
+        body, code = _parse(handler.commit_records()[-1])
+    assert code == 400
+    assert body["error"] == "Holds are turned off in Settings. Upload the file again."
+    assert mock_save.mock_calls == []

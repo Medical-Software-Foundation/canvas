@@ -70,6 +70,17 @@ class TestRoundAt:
         with patch(f"{MODULE}.get_rules_for_provider", return_value=[rule]):
             assert round_limits.round_at(PROVIDER_ID, NINE_AM) is None
 
+    def test_a_rule_with_its_own_timezone_is_read_in_it(self, rounds_on, pacific):
+        # Drawn 8:00-12:00 Eastern = 13:00-17:00 UTC, though the provider is Pacific.
+        rule = _round(timezone="America/New_York")
+        eastern_nine = datetime(2026, 11, 3, 14, 0, tzinfo=UTC)
+        with patch(f"{MODULE}.get_rules_for_provider", return_value=[rule]):
+            assert round_limits.round_at(PROVIDER_ID, eastern_nine) == (
+                rule, datetime(2026, 11, 3, 13, 0, tzinfo=UTC), datetime(2026, 11, 3, 17, 0, tzinfo=UTC)
+            )
+            # 9:00 Pacific is 12:00 Eastern, after this round ends.
+            assert round_limits.round_at(PROVIDER_ID, NINE_AM) is None
+
     def test_nothing_while_rounds_are_removed(self, settings_cache, pacific):
         with patch(f"{MODULE}.get_rules_for_provider", return_value=[_round()]) as rules:
             assert round_limits.round_at(PROVIDER_ID, NINE_AM) is None
@@ -176,10 +187,10 @@ class TestVisitEffects:
 
 
 class TestRefreshProvider:
-    def _run(self, rules, starts, now=ROUND_START - dt.timedelta(days=1), calendar="admin-cal"):
+    def _run(self, rules, starts, now=ROUND_START - dt.timedelta(days=1), calendar="admin-cal", old_end=ROUND_END):
         qs = MagicMock()
         qs.values_list.return_value = starts
-        with patch(f"{MODULE}._full_events", return_value=[SimpleNamespace(id="old-full")]), \
+        with patch(f"{MODULE}._full_events", return_value=[SimpleNamespace(id="old-full", ends_at=old_end)]), \
              patch(f"{MODULE}.get_rules_for_provider", return_value=rules), \
              patch(f"{MODULE}._visits_qs", return_value=qs) as visits, \
              patch(f"{MODULE}.get_admin_calendar_id", return_value=(calendar, [])), \
@@ -209,6 +220,17 @@ class TestRefreshProvider:
         evening = datetime(2026, 11, 4, 2, 0, tzinfo=UTC)
         payloads, _ = self._run([_round()], [evening, evening + dt.timedelta(minutes=30)])
         assert len(payloads) == 1
+
+    def test_recounts_as_far_as_the_furthest_round_full_event(self, rounds_on, pacific):
+        now = ROUND_START - dt.timedelta(days=1)
+        far = now + dt.timedelta(days=round_limits.REFRESH_DAYS + 60)
+        _, visits = self._run([_round()], [], now=now, old_end=far)
+        assert visits.call_args.args[2] == far
+
+    def test_recounts_the_usual_window_when_round_full_events_are_nearer(self, rounds_on, pacific):
+        now = ROUND_START - dt.timedelta(days=1)
+        _, visits = self._run([_round()], [], now=now)
+        assert visits.call_args.args[2] == now + dt.timedelta(days=round_limits.REFRESH_DAYS)
 
     def test_without_an_admin_calendar_only_clears(self, rounds_on, pacific):
         payloads, _ = self._run([_round()], [NINE_AM, NINE_AM + dt.timedelta(minutes=30)], calendar=None)

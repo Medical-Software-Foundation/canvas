@@ -422,6 +422,7 @@ def build_records(
     location_map: dict[str, str],
     visit_type_map: dict[str, str],
     facility_map: dict[str, str] | None = None,
+    holds_on: bool = True,
 ) -> tuple[list[dict[str, Any]], list[RowError]]:
     """Validate staff keys, resolve names to IDs, and group rows into records.
 
@@ -433,7 +434,8 @@ def build_records(
 
     A ``round`` row becomes a ``rule`` record with its facility fields set.
     ``facility_map`` is None while facility rounds are off, and round rows are
-    then errors.
+    then errors. With ``holds_on`` False, recurring block rows that set a hold
+    are errors too, as the API refuses new holds then.
     """
     records: list[dict[str, Any]] = []
     errors: list[RowError] = []
@@ -465,6 +467,8 @@ def build_records(
                 facility_ids, fac_errs = _resolve_names(row.get("facility", ""), facility_map, "facility")
                 row_errors.extend(fac_errs)
                 facility_id = facility_ids[0] if facility_ids else ""
+        if row_type == "rblock" and not holds_on and row.get("hold_type", "").strip().lower() not in ("", "none"):
+            row_errors.append("Holds are turned off in Settings.")
         if row_errors:
             errors.append(RowError(vr.row_number, row_errors, row))
             continue

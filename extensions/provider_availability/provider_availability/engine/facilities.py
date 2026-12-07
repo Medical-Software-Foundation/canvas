@@ -55,6 +55,22 @@ def _resolve_facility(
     return (name, None) if name is not None else (None, "inactive")
 
 
+def _is_visit_limit(value: Any) -> bool:
+    """Empty (no limit), or a whole number of 1 or more, as a number or as text."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return True
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value >= 1
+    if isinstance(value, float):
+        return value.is_integer() and value >= 1
+    if isinstance(value, str):
+        text = value.strip()
+        return text.isdigit() and int(text) >= 1
+    return False
+
+
 def check_round(
     body: dict[str, Any], rounds_on: bool, existing_facility_id: str = "", existing_facility_name: str = ""
 ) -> str | None:
@@ -75,6 +91,8 @@ def check_round(
         return "Facility rounds are turned off in Settings."
     if name is None:
         return "Choose an active facility for this round."
+    if not _is_visit_limit(body.get("max_visits")):
+        return "Visits per round must be a whole number of 1 or more, or left empty."
     body["facility_id"] = facility_id
     body["facility_name"] = name
     # A round books at the provider's primary location (event_sync.round_location_ids),

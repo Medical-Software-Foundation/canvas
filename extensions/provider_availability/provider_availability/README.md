@@ -44,7 +44,7 @@ Set in **Settings → Access control**. Any signed-in staff member can open the 
 3. **Editing groups** are made in the app: a group's schedulers can edit only that group's providers (they can still view others unless default access is No access). The group form can add everyone at a primary practice location at once.
 4. **Everyone else** (staff who aren't admins or in a group) gets one level: Full access (view and edit every provider, the starting value), View only, or No access (view only their own, with no editing).
 
-A practice that restricted the plugin with the `allowed-staff-keys` secret starts at **No access** until someone saves a default access level, so staff the secret left out do not gain access when this version installs. Reads of rules, blocks and holds follow the same rules: staff only get them for providers they can view. Open-time searches (available slots and available providers) stay open to all signed-in staff. Practice timezone, schedulable roles, bulk timezones and bulk import are admin only.
+A practice that restricted the plugin with the `allowed-staff-keys` secret starts at **No access** until someone saves a default access level, so staff the secret left out do not gain access when this version installs. Reads follow the same rules: staff only get rules, blocks, holds, timezones and open times (available slots and available providers) for providers they can view, so No access staff see only their own. Practice timezone, schedulable roles, bulk timezones and bulk import are admin only.
 
 ### Scheduling features
 
