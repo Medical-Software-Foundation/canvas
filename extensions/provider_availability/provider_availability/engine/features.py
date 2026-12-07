@@ -35,7 +35,7 @@ from canvas_sdk.v1.data.calendar import Event as EventModel
 from django.db.models import Q
 from logger import log
 
-from provider_availability.engine.admin_calendar import get_admin_calendars
+from provider_availability.engine.admin_calendar import admin_calendar_ids_by_provider
 from provider_availability.engine.event_sync import (
     HOLD_TITLE_PREFIXES,
     LEAD_TIME_TITLE,
@@ -90,14 +90,27 @@ def _providers_with_schedules() -> list[str]:
     return sorted(ids)
 
 
-def _future_events(provider_id: str, title_q: Q, now: dt.datetime) -> list[EventModel]:
-    cal_ids = [c.id for c in get_admin_calendars(provider_id)]
+def _calendars_by_owner(provider_ids: list[str]) -> tuple[list[str], dict[str, list[str]]]:
+    """All these providers' Administrative calendar ids, and which providers own each one."""
+    owners: dict[str, list[str]] = {}
+    for pid, cal_ids in admin_calendar_ids_by_provider(provider_ids).items():
+        for cal_id in cal_ids:
+            owners.setdefault(cal_id, []).append(pid)
+    return sorted(owners), owners
+
+
+def _future_events_by_provider(provider_ids: list[str], title_q: Q, now: dt.datetime) -> dict[str, list[EventModel]]:
+    """Each provider's future events with these titles, for every provider in three queries."""
+    cal_ids, owners = _calendars_by_owner(provider_ids)
+    by_provider: dict[str, list[EventModel]] = {}
     if not cal_ids:
-        return []
-    return list(
-        EventModel.objects.filter(title_q, calendar__id__in=cal_ids, is_cancelled=False, ends_at__gt=now)
-        .order_by("starts_at")
-    )
+        return by_provider
+    for evt in EventModel.objects.filter(
+        title_q, calendar__id__in=cal_ids, is_cancelled=False, ends_at__gt=now
+    ).order_by("starts_at"):
+        for pid in owners.get(str(evt.calendar_id), []):
+            by_provider.setdefault(pid, []).append(evt)
+    return by_provider
 
 
 def _title_q(feature: str) -> Q:
@@ -142,18 +155,20 @@ def _minutes(a: dt.datetime, b: dt.datetime) -> int:
 
 # ── Affected items ────────────────────────────────────────────────────
 
-def _event_rows(feature: str, provider_id: str, now: dt.datetime) -> list[list[str]]:
-    events = _future_events(provider_id, _title_q(feature), now)
-    if not events:
-        return []
-    appt_starts: set[dt.datetime] = set()
-    if feature == "buffers":
-        # A pre-buffer ends when its appointment starts; anything else is a post-buffer.
-        appt_starts = set(
-            Appointment.objects.filter(
-                provider__id=provider_id, start_time__gte=now - dt.timedelta(days=1), entered_in_error__isnull=True
-            ).values_list("start_time", flat=True)
-        )
+def _appointment_starts(provider_ids: list[str], now: dt.datetime) -> dict[str, set[dt.datetime]]:
+    """Each provider's appointment start times from a day back, in one query."""
+    starts: dict[str, set[dt.datetime]] = {}
+    for pid, start in Appointment.objects.filter(
+        provider__id__in=provider_ids, start_time__gte=now - dt.timedelta(days=1), entered_in_error__isnull=True
+    ).values_list("provider__id", "start_time"):
+        starts.setdefault(str(pid), set()).add(start)
+    return starts
+
+
+def _event_rows(
+    feature: str, provider_id: str, events: list[EventModel], appt_starts: set[dt.datetime]
+) -> list[list[str]]:
+    """``appt_starts`` tells pre-buffers from post-buffers: a pre-buffer ends when its appointment starts."""
     rows: list[list[str]] = []
     for evt in events:
         start = to_provider_naive(evt.starts_at, provider_id)
@@ -240,7 +255,14 @@ def affected_items(feature: str, now: dt.datetime | None = None) -> dict[str, An
             if tz_name and tz_name != practice:
                 by_provider[pid] = [[tz_name, practice]]
     else:
-        for pid in _providers_with_schedules():
+        scheduled = _providers_with_schedules()
+        events_by_provider: dict[str, list[EventModel]] = {}
+        starts_by_provider: dict[str, set[dt.datetime]] = {}
+        if feature in ("buffers", "lead_time", "holds"):
+            events_by_provider = _future_events_by_provider(scheduled, _title_q(feature), now)
+            if feature == "buffers" and events_by_provider:
+                starts_by_provider = _appointment_starts(sorted(events_by_provider), now)
+        for pid in scheduled:
             if feature == "overrides":
                 rows = _override_rows(pid, to_provider_naive(now, pid).date())
             elif feature == "facility_rounds":
@@ -248,7 +270,7 @@ def affected_items(feature: str, now: dt.datetime | None = None) -> dict[str, An
             elif feature == "facility_blocks":
                 rows = _facility_block_rows(pid, to_provider_naive(now, pid).date())
             else:
-                rows = _event_rows(feature, pid, now)
+                rows = _event_rows(feature, pid, events_by_provider.get(pid, []), starts_by_provider.get(pid, set()))
             if rows:
                 by_provider[pid] = rows
 
@@ -275,19 +297,18 @@ def affected_items(feature: str, now: dt.datetime | None = None) -> dict[str, An
 def _delete_future(feature: str, now: dt.datetime) -> list[Effect]:
     if feature == "lead_time":
         return delete_all_lead_time_events()
-    effects: list[Effect] = []
-    for pid in _providers_with_schedules():
-        cal_ids = [c.id for c in get_admin_calendars(pid)]
-        if not cal_ids:
-            continue
-        if feature == "holds":
-            effects.extend(EventEffect(event_id=eid).delete() for eid in _hold_event_ids(cal_ids))
-        else:
-            effects.extend(
-                EventEffect(event_id=str(evt.id)).delete()
-                for evt in _future_events(pid, _title_q(feature), now)
-            )
-    return effects
+    # One pass for every provider: their calendars, then one event query across them.
+    cal_ids, _ = _calendars_by_owner(_providers_with_schedules())
+    if not cal_ids:
+        return []
+    if feature == "holds":
+        return [EventEffect(event_id=eid).delete() for eid in _hold_event_ids(cal_ids)]
+    return [
+        EventEffect(event_id=str(eid)).delete()
+        for eid in EventModel.objects.filter(
+            _title_q(feature), calendar__id__in=cal_ids, is_cancelled=False, ends_at__gt=now
+        ).values_list("id", flat=True)
+    ]
 
 
 def _resync_availability(provider_ids: list[str]) -> list[Effect]:

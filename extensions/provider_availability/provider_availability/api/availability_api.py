@@ -2026,6 +2026,9 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         provider_id = params.get("provider_id", "")
         if not provider_id:
             return [JSONResponse({"error": "provider_id is required"}, status_code=HTTPStatus.BAD_REQUEST)]
+        denied = _check_view_access(self.request, self.secrets, provider_id)
+        if denied:
+            return denied
         explicit = get_provider_timezone(provider_id)
         return [JSONResponse({
             "provider_id": provider_id,
@@ -2035,8 +2038,9 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
 
     @api.get("/provider-timezones/all")
     def get_all_provider_tzs(self) -> list[Response | Effect]:
-        """Return all explicitly-set provider timezones."""
-        tzs = get_all_provider_timezones()
+        """Return the explicitly-set timezones of the providers the caller can view."""
+        access = _access(self.request, self.secrets)
+        tzs = {pid: tz for pid, tz in get_all_provider_timezones().items() if access.can_view(pid)}
         return [JSONResponse({"timezones": tzs})]
 
     @api.put("/provider-timezone")
@@ -2176,7 +2180,9 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         if denied:
             return denied
         config = get_access_config()
-        admins = admin_ids(self.secrets, config)
+        # Settings admins once; the secret's are added without another query.
+        from_settings = admin_ids({}, config)
+        admins = from_settings | secret_admin_ids(self.secrets)
         staff = get_staff_directory()
         roles = get_available_roles()
         saved_role_names = role_names(config.get("admin_role_codes", []))
@@ -2185,7 +2191,6 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         # Whose saved facilities to read: the schedulable providers. A failure here is left
         # to raise, so it reaches monitoring instead of quietly showing fewer facilities.
         schedulable_ids = get_schedulable_provider_ids()
-        from_settings = admin_ids({}, config)
         return [JSONResponse({
             "features": get_features(),
             "rule_defaults": get_rule_defaults(),

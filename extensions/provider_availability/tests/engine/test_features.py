@@ -4,6 +4,7 @@ import datetime as dt
 from unittest.mock import MagicMock, call, patch
 
 import pytest
+from django.db.models import Q
 
 from provider_availability.engine import features, settings
 from provider_availability.engine.models import (
@@ -22,6 +23,7 @@ P1 = "c" * 32
 def _evt(eid, start, end, title="Buffer"):
     e = MagicMock()
     e.id, e.starts_at, e.ends_at, e.title = eid, start, end, title
+    e.calendar_id = "cal1"
     return e
 
 
@@ -30,7 +32,7 @@ class _QS(list):
         return self
 
     def values_list(self, *a, flat=False):
-        return self
+        return [getattr(o, a[0]) for o in self] if flat else self
 
 
 class TestGates:
@@ -87,11 +89,11 @@ def one_provider():
     with patch(f"{MOD}.get_all_rules", return_value=[ProviderAvailabilityRule(provider_id=P1)]), \
          patch(f"{MOD}.get_all_blocks", return_value=[]), \
          patch(f"{MOD}.get_all_recurring_blocks", return_value=[]), \
-         patch(f"{MOD}.get_admin_calendars", return_value=[MagicMock(id="cal1")]), \
+         patch(f"{MOD}.admin_calendar_ids_by_provider", return_value={P1: ["cal1"]}) as calendars, \
          patch(f"{MOD}.get_provider_displays", return_value={P1: {"name": "Pat One"}}), \
          patch(f"{MOD}.to_provider_naive", side_effect=lambda d, pid: d.replace(tzinfo=None)), \
          patch(f"{MOD}.provider_tz", return_value=dt.UTC):
-        yield
+        yield calendars
 
 
 class TestAffectedItems:
@@ -103,8 +105,12 @@ class TestAffectedItems:
         ])
         with patch(f"{MOD}.EventModel") as ev, patch(f"{MOD}.Appointment") as ap:
             ev.objects.filter.return_value = events
-            ap.objects.filter.return_value = _QS([appt])
+            ap.objects.filter.return_value = _QS([(P1, appt)])
             result = features.affected_items("buffers", NOW)
+        # One calendar lookup, one event query and one appointment query for every provider.
+        assert one_provider.mock_calls == [call([P1])]
+        assert len(ev.objects.filter.mock_calls) == 1
+        assert ap.objects.filter.mock_calls[0].kwargs["provider__id__in"] == [P1]
         assert result["total"] == 2
         assert result["columns"] == ["Date", "Appointment", "Buffer"]
         assert result["providers"] == [{
@@ -200,6 +206,7 @@ class TestApply:
             ev.objects.filter.return_value = _QS([_evt("e1", NOW, NOW)])
             effects = features.apply_feature_change("buffers", False, "remove")
         assert len(effects) == 1
+        assert ev.objects.filter.mock_calls[0].kwargs["calendar__id__in"] == ["cal1"]
 
     def test_remove_lead_time_uses_the_bulk_delete(self):
         with patch(f"{MOD}.delete_all_lead_time_events", return_value=["d"]) as mock_delete:
@@ -207,8 +214,9 @@ class TestApply:
         assert mock_delete.mock_calls == [call()]
 
     def test_remove_holds(self, one_provider):
-        with patch(f"{MOD}._hold_event_ids", return_value=["h1", "h2"]):
+        with patch(f"{MOD}._hold_event_ids", return_value=["h1", "h2"]) as holds:
             assert len(features.apply_feature_change("holds", False, "remove")) == 2
+        assert holds.mock_calls == [call(["cal1"])]
 
     def test_holds_back_on_redraws_them(self, one_provider):
         settings.set_feature("holds", False)
@@ -271,3 +279,18 @@ class TestApply:
         assert rounds.mock_calls == [call([P1])]
         # Old events are deleted while the provider's own timezone still applies, then redrawn in the practice one.
         assert order == [("delete", True), ("sync", False)]
+
+
+def test_events_on_a_shared_calendar_count_for_each_owner():
+    shared = _evt("e1", NOW, NOW)
+    with patch(f"{MOD}.admin_calendar_ids_by_provider", return_value={P1: ["cal1"], "y" * 32: ["cal1"], "z" * 32: []}), \
+         patch(f"{MOD}.EventModel") as ev:
+        ev.objects.filter.return_value = _QS([shared])
+        by_provider = features._future_events_by_provider([P1, "y" * 32, "z" * 32], Q(title="Buffer"), NOW)
+    assert by_provider == {P1: [shared], "y" * 32: [shared]}
+
+
+def test_no_calendars_reads_no_events():
+    with patch(f"{MOD}.admin_calendar_ids_by_provider", return_value={}), patch(f"{MOD}.EventModel") as ev:
+        assert features._future_events_by_provider([P1], Q(), NOW) == {}
+    assert ev.objects.filter.mock_calls == []

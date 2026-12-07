@@ -668,8 +668,39 @@ class TestGetProviderTz:
         assert data["explicit"] is False
         assert mock_practice.mock_calls == [call()]
 
+    @patch(f"{MODULE}.get_practice_timezone")
+    @patch(f"{MODULE}.get_provider_timezone")
+    def test_no_access_staff_cannot_read_another_providers_timezone(self, mock_get, mock_practice):
+        handler = _make_handler(query_params={"provider_id": PROVIDER_ID})
+        with patch(f"{MODULE}._access", return_value=_no_access()):
+            data, code = _parse(handler.get_provider_tz()[0])
+        assert code == HTTPStatus.FORBIDDEN
+        assert "view availability for this provider" in data["error"]
+        assert mock_get.mock_calls == []
+        assert mock_practice.mock_calls == []
+
+    @patch(f"{MODULE}.get_provider_timezone", return_value="US/Pacific")
+    def test_no_access_staff_can_read_their_own_timezone(self, mock_get):
+        handler = _make_handler(query_params={"provider_id": "staff1"})
+        with patch(f"{MODULE}._access", return_value=_no_access()):
+            data, code = _parse(handler.get_provider_tz()[0])
+        assert code == HTTPStatus.OK
+        assert data["timezone"] == "US/Pacific"
+        assert mock_get.mock_calls == [call("staff1")]
+
 
 class TestGetAllProviderTzs:
+    @patch(
+        f"{MODULE}.get_all_provider_timezones",
+        return_value={PROVIDER_ID: "US/Pacific", "staff1": "US/Central"},
+    )
+    def test_no_access_staff_see_only_their_own(self, mock_all):
+        with patch(f"{MODULE}._access", return_value=_no_access()):
+            data, code = _parse(_make_handler().get_all_provider_tzs()[0])
+        assert code == HTTPStatus.OK
+        assert data["timezones"] == {"staff1": "US/Central"}
+        assert mock_all.mock_calls == [call()]
+
     @patch(
         f"{MODULE}.get_all_provider_timezones",
         return_value={PROVIDER_ID: "US/Pacific"},

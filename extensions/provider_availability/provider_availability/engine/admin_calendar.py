@@ -150,6 +150,33 @@ def get_admin_calendar_id(
     return new_id, [cal_effect]
 
 
+def admin_calendar_ids_by_provider(provider_ids: list[str]) -> dict[str, list[str]]:
+    """Each provider's Administrative calendar ids, for many providers in two queries.
+
+    The same calendars get_admin_calendars finds one provider at a time: one Staff
+    query for the names (built as resolve_provider_name builds them), then one
+    Calendar query matching any of them, sorted back to providers here. An untagged
+    calendar whose name two providers share counts for both, as it does there.
+    """
+    names: dict[str, str] = {}
+    for sid, first, last in Staff.objects.filter(id__in=list(provider_ids)).values_list("id", "first_name", "last_name"):
+        name = f"{first} {last}"
+        if name.strip():
+            names[str(sid)] = name
+    result: dict[str, list[str]] = {pid: [] for pid in names}
+    if not names:
+        return result
+    match = Q()
+    for pid, name in names.items():
+        match |= own_calendars_q(pid, name, CalendarType.Administrative)
+    for cal_id, title, description in CalendarModel.objects.filter(match).values_list("id", "title", "description"):
+        # Same test as own_calendars_q: the name's Administrative title, untagged or tagged with this provider.
+        for pid, name in names.items():
+            if (title or "").startswith(f"{name}: {CalendarType.Administrative}") and (description or "") in ("", pid):
+                result[pid].append(str(cal_id))
+    return result
+
+
 def get_admin_calendars(
     provider_id: str, provider_name: str | None = None
 ) -> list[CalendarModel]:

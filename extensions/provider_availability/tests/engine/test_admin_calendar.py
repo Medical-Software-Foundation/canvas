@@ -282,3 +282,36 @@ class TestCalendarOwnershipWithSharedNames:
             assert name_is_shared("key-a") is True
             staff.filter.return_value.exclude.return_value.exists.return_value = False
             assert name_is_shared("key-a") is False
+
+
+class TestAdminCalendarIdsByProvider:
+    """Many providers' Administrative calendars in two queries, matched as own_calendars_q matches."""
+
+    def _run(self, staff_rows, calendar_rows):
+        from provider_availability.engine import admin_calendar
+
+        with patch.object(admin_calendar, "Staff") as staff, patch.object(admin_calendar, "CalendarModel") as cal:
+            staff.objects.filter.return_value.values_list.return_value = staff_rows
+            cal.objects.filter.return_value.values_list.return_value = calendar_rows
+            result = admin_calendar.admin_calendar_ids_by_provider(["p1", "p2", "p3"])
+        return result, staff, cal
+
+    def test_tagged_untagged_and_shared_names(self):
+        result, staff, cal = self._run(
+            [("p1", "Pat", "One"), ("p2", "Pat", "One"), ("p3", "Cher", "")],
+            [
+                ("c1", "Pat One: Administrative", "p1"),
+                ("c2", "Pat One: Administrative: Boise", ""),
+                ("c3", "Pat One: Administrative", "someone-else"),
+                ("c4", "Cher : Administrative", None),
+            ],
+        )
+        # c2 is untagged with a shared name, so both profiles keep it; c3 belongs to another profile.
+        assert result == {"p1": ["c1", "c2"], "p2": ["c2"], "p3": ["c4"]}
+        assert staff.objects.filter.call_count == 1
+        assert cal.objects.filter.call_count == 1
+
+    def test_no_named_providers_skips_the_calendar_query(self):
+        result, _, cal = self._run([("p1", "", "")], [])
+        assert result == {}
+        assert cal.objects.filter.mock_calls == []
