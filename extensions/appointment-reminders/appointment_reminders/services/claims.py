@@ -20,6 +20,7 @@ from appointment_reminders.models.claims import SendClaim
 REMINDER = "reminder"
 TELEHEALTH = "telehealth"
 INBOUND = "inbound"
+POSTVISIT = "postvisit"
 
 # Legacy cache keys, still consulted for one release so a deploy mid-window does
 # not re-send to everyone the running version already handled. Those markers were
