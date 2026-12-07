@@ -1,4 +1,5 @@
 import arrow
+import hmac
 
 from base64 import b64encode, b64decode
 from hashlib import sha256
@@ -15,30 +16,65 @@ from ical.icalendar import Calendar, Event
 
 from canvas_sdk.templates import render_to_string
 
+SALT_SECRET = "CALENDAR_LINK_SALT__EXISTING_LINKS_BECOME_INVALID_IF_CHANGED"
+
+
+def configured_salt(secrets: dict) -> str | None:
+    """Return the calendar link salt, or None when it is missing or blank."""
+    salt = secrets.get(SALT_SECRET) or ""
+    if not salt.strip():
+        return None
+    return salt
+
+
+def safe_filename(name: str) -> str:
+    """Keep ASCII letters, digits, space, '-', '_' and '.'; replace anything else with '_'."""
+    allowed = " -_."
+    cleaned = "".join(
+        char if (char.isascii() and char.isalnum()) or char in allowed else "_" for char in name
+    ).strip()
+    return cleaned or "calendar"
+
+
+def organizer_name(appt: dict) -> str:
+    """Join the provider's first and last name, skipping missing parts."""
+    parts = [appt.get("provider__first_name"), appt.get("provider__last_name")]
+    return " ".join(part for part in parts if part)
+
 
 class Information(StaffSessionAuthMixin, SimpleAPI):
-    def calendar_opaque_token_from_identifier(self, identifier: str) -> str:
+    def calendar_opaque_token_from_identifier(self, salt: str, identifier: str) -> str:
         # The calendar identifier is:
         # base64 encoded
         #   colon separated
-        #       first part is SHA256(CONCAT(salt, id)) 
+        #       first part is SHA256(CONCAT(salt, id))
         #       second part is id
-        computed_hash = sha256(self.secrets['CALENDAR_LINK_SALT__EXISTING_LINKS_BECOME_INVALID_IF_CHANGED'].encode() + identifier.encode()).hexdigest()
+        computed_hash = sha256(salt.encode() + identifier.encode()).hexdigest()
         encoded_token = b64encode(f"{computed_hash}:{identifier}".encode()).decode()
         return encoded_token
 
     @api.get("/calendars")
     def ical_links(self) -> list[Response | Effect]:
+        salt = configured_salt(self.secrets)
+        if salt is None:
+            return [
+                HTMLResponse(
+                    "<p>Calendar links are not configured. Ask an administrator to set the "
+                    "calendar link salt in the ical plugin settings.</p>",
+                    status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+                )
+            ]
+
         logged_in_staff = Staff.objects.get(id=self.request.headers["canvas-logged-in-user-id"])
         requested_uri = self.context.get("absolute_uri")
         base_url = requested_uri.split('/ical/')[0]
 
-        staff_calendar_opaque_token = self.calendar_opaque_token_from_identifier(logged_in_staff.id)
+        staff_calendar_opaque_token = self.calendar_opaque_token_from_identifier(salt, logged_in_staff.id)
         personal_calendar_url = f"{base_url}/ical/provider/{staff_calendar_opaque_token}"
 
         locations = []
         for location in PracticeLocation.objects.filter(active=True).values("id", "short_name"):
-            location_calendar_opaque_token = self.calendar_opaque_token_from_identifier(str(location.get("id")))
+            location_calendar_opaque_token = self.calendar_opaque_token_from_identifier(salt, str(location.get("id")))
             location_calendar_url = f"{base_url}/ical/location/{location_calendar_opaque_token}"
             locations.append({
                 "label": location.get("short_name"),
@@ -102,10 +138,7 @@ class Calendars(SimpleAPI):
                 "duration_minutes": appt.get("duration_minutes"),
                 "location": appt.get("location__short_name"),
                 "status": appt.get("status"),
-                "organizer_name": " ".join([
-                    appt.get("provider__first_name"),
-                    appt.get("provider__last_name")
-                ]),
+                "organizer_name": organizer_name(appt),
                 "organizer_email": appt.get("provider__user__email"),
             }))
 
@@ -114,7 +147,7 @@ class Calendars(SimpleAPI):
                 ical.to_vcalendar().encode(),
                 status_code=HTTPStatus.OK,
                 headers={
-                    "Content-Disposition": f'attachment; filename="{calendar_name}.ics"'
+                    "Content-Disposition": f'attachment; filename="{safe_filename(calendar_name)}.ics"'
                 },
                 content_type="text/calendar",
             )
@@ -154,10 +187,7 @@ class Calendars(SimpleAPI):
                 "duration_minutes": appt.get("duration_minutes"),
                 "location": appt.get("location__short_name"),
                 "status": appt.get("status"),
-                "organizer_name": " ".join([
-                    appt.get("provider__first_name"),
-                    appt.get("provider__last_name")
-                ]),
+                "organizer_name": organizer_name(appt),
                 "organizer_email": appt.get("provider__user__email"),
             }))
 
@@ -166,13 +196,13 @@ class Calendars(SimpleAPI):
                 ical.to_vcalendar().encode(),
                 status_code=HTTPStatus.OK,
                 headers={
-                    "Content-Disposition": f'attachment; filename="{calendar_name}.ics"'
+                    "Content-Disposition": f'attachment; filename="{safe_filename(calendar_name)}.ics"'
                 },
                 content_type="text/calendar",
             )
         ]
 
-    def calendar_not_found_response(self) -> Response:
+    def calendar_not_found_response(self) -> list[Response | Effect]:
         return [
             Response(
                 'Calendar not found'.encode(),
@@ -185,18 +215,35 @@ class Calendars(SimpleAPI):
         # We expect the calendar identifier to be
         # base64 encoded
         #   colon separated
-        #       first part is SHA256(CONCAT(salt, id)) 
+        #       first part is SHA256(CONCAT(salt, id))
         #       second part is id
         # So we:
-        # 1. decode the query param
-        # 2. get the pieces by splitting on ':' (and expect only 2)
+        # 1. decode the path param, returning None for anything that is not
+        #    strict base64 of UTF-8 text
+        # 2. split on ':' and require exactly two pieces
         # 3. use the provided plaintext id and configured salt to generate a
         #    sha256 hash
-        # 4. compare the hash we computed to the one they provided
-        
-        decoded_param = b64decode(encoded_param.encode()).decode().strip()
-        provided_hash, plain_id = decoded_param.split(':')
-        computed_hash = sha256(self.secrets['CALENDAR_LINK_SALT__EXISTING_LINKS_BECOME_INVALID_IF_CHANGED'].encode() + plain_id.encode()).hexdigest()
-        if provided_hash == computed_hash:
+        # 4. compare the hash we computed to the one they provided in
+        #    constant time
+        # A missing or blank salt rejects every token.
+        salt = configured_salt(self.secrets)
+        if salt is None:
+            return None
+
+        # binascii.Error (bad base64) and UnicodeDecodeError (non-UTF-8 bytes)
+        # are both ValueError subclasses; binascii itself is not importable in
+        # the plugin sandbox.
+        try:
+            decoded_param = b64decode(encoded_param.encode(), validate=True).decode().strip()
+        except ValueError:
+            return None
+
+        parts = decoded_param.split(":")
+        if len(parts) != 2:
+            return None
+        provided_hash, plain_id = parts
+
+        computed_hash = sha256(salt.encode() + plain_id.encode()).hexdigest()
+        if hmac.compare_digest(provided_hash.encode(), computed_hash.encode()):
             return plain_id
         return None
