@@ -132,8 +132,7 @@ class TestAccess:
         assert data["access"]["admin_staff_ids"] == [PROV1]
 
     def test_a_role_alone_is_fine(self):
-        handler = _make_handler(staff_id=SCHED, json_body={"admin_role_codes": [ROLE], "admin_staff_ids": []}, secrets={})
-        data, code = _parse(handler.put_access()[0])
+        data, code = _parse(_handler(json_body={"admin_role_codes": [ROLE], "admin_staff_ids": []}).put_access()[0])
         assert code == HTTPStatus.OK
         assert data["access"]["admin_role_codes"] == [ROLE]
 
@@ -446,10 +445,18 @@ class TestProviderFacilities:
 
 @pytest.mark.usefixtures("directory")
 class TestFirstRun:
-    """Before any admin is saved everyone is an admin; after, an empty set means only Canvas Support."""
+    """With no active admin saved, and nobody in the secret, only Canvas Support is an admin."""
 
-    def test_anyone_can_name_the_first_admins(self):
+    def test_other_staff_cannot_name_the_first_admins(self):
         handler = _make_handler(staff_id=PROV2, json_body={"admin_role_codes": [ROLE], "admin_staff_ids": [PROV2]}, secrets={})
+        _, code = _parse(handler.put_access()[0])
+        assert code == HTTPStatus.FORBIDDEN
+        assert settings.get_access_config()["admins_saved"] is False
+
+    def test_canvas_support_names_the_first_admins(self):
+        from provider_availability.engine.access import CANVAS_SUPPORT_KEY
+
+        handler = _make_handler(staff_id=CANVAS_SUPPORT_KEY, json_body={"admin_role_codes": [], "admin_staff_ids": [PROV2]}, secrets={})
         data, code = _parse(handler.put_access()[0])
         assert code == HTTPStatus.OK
         assert data["access"]["admin_staff_ids"] == [PROV2]
@@ -457,8 +464,9 @@ class TestFirstRun:
     def test_settings_says_where_admin_comes_from(self, directory):
         from provider_availability.engine.access import CANVAS_SUPPORT_KEY
 
-        handler = _make_handler(staff_id=PROV2, secrets={})
-        assert _parse(handler.get_settings()[0])[0]["admins_from"] == "everyone"
+        handler = _make_handler(staff_id=CANVAS_SUPPORT_KEY, secrets={})
+        with patch(f"{MODULE}.get_provider_displays", return_value={}):
+            assert _parse(handler.get_settings()[0])[0]["admins_from"] == "canvas_support"
         settings.set_admins([], [PROV1])
         directory.inactive = {PROV1}
         handler = _make_handler(staff_id=CANVAS_SUPPORT_KEY, secrets={})

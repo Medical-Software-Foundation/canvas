@@ -46,9 +46,10 @@ def directory():
 
 
 class TestAdmins:
-    def test_before_setup_everyone_is_admin(self, settings_cache):
+    def test_before_setup_only_canvas_support_is_admin(self, settings_cache):
         assert admin_ids({}) == set()
-        assert Access.for_staff(OTHER, {}).is_admin is True
+        assert Access.for_staff(OTHER, {}).is_admin is False
+        assert Access.for_staff(CANVAS_SUPPORT_KEY, {}).is_admin is True
 
     def test_secret_lists_admins(self, settings_cache):
         secrets = {"allowed-staff-keys": f"{ADMIN}, "}

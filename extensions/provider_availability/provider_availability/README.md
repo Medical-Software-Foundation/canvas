@@ -33,13 +33,13 @@ After install, open **Provider Availability** from the provider menu to manage s
 | Secret | Purpose |
 |--------|---------|
 | `simpleapi-api-key` | API key for ProvisionAPI authentication |
-| `allowed-staff-keys` | Comma-separated staff key UUIDs who are always admins, on top of the admins picked in Settings. Use it to get back into Settings. Empty, before any admins are picked, = every staff member is an admin (first setup). |
+| `allowed-staff-keys` | Comma-separated staff key UUIDs who are always admins, on top of the admins picked in Settings. Use it to get back into Settings. Until admins are picked, only these staff and Canvas Support are admins. |
 
 ### Access control
 
 Set in **Settings → Access control**. Any signed-in staff member can open the app; what they can see and change follows these rules, checked on every write:
 
-1. **Admins** edit every provider and change Settings. Admins are the active staff holding a Canvas role picked in Settings, the active people picked in Settings, anyone in the `allowed-staff-keys` secret, and Canvas Support, which is always an admin so a practice is never locked out. Before any admins are saved (and with the secret empty), every staff member is an admin, so a new practice can name its admins. After that, if none of the saved admins is active, only the secret and Canvas Support are admins. Settings warns when an admin role has no active staff or an admin is deactivated, and refuses admins that leave out the person saving.
+1. **Admins** edit every provider and change Settings. Admins are the active staff holding a Canvas role picked in Settings, the active people picked in Settings, anyone in the `allowed-staff-keys` secret, and Canvas Support, which is always an admin so a practice is never locked out. Until admins are saved, or if none of the saved admins is active, only the secret and Canvas Support are admins. On a new install, Canvas Support or someone in the secret names the first admins. Settings warns when an admin role has no active staff or an admin is deactivated, and refuses admins that leave out the person saving.
 2. **Every provider** can view their own availability, and edit it unless default access is No access.
 3. **Editing groups** are made in the app: a group's schedulers can edit only that group's providers (they can still view others unless default access is No access). The group form can add everyone at a primary practice location at once.
 4. **Everyone else** (staff who aren't admins or in a group) gets one level: Full access (view and edit every provider, the starting value), View only, or No access (view only their own, with no editing).
@@ -108,7 +108,7 @@ Until you save a list, every staff member with a Provider role type is schedulab
 - **Appointment Buffers**: Pre/post buffer events on Administrative calendars for each patient appointment, drawn from the availability rule covering that appointment's day, time, and location. A rescheduled appointment's buffers move with it and follow the rule for its new day; a canceled appointment's buffers are removed, and come back if it is restored. Other events (lunch, meetings, schedule events) never get buffers, even with a patient attached.
 - **Timezone Support**: Practice-level default with per-provider overrides; all times stored UTC internally.
 - **Configurable Schedulable Roles**: Choose which staff roles (by internal code, including non-clinical roles) can be scheduled, from the Settings tab. See [Schedulable roles](#schedulable-roles).
-- **Cache-backed Storage**: Rules stored in plugin cache with TTL refresh.
+- **Storage**: Rules, blocks and holds are kept in the plugin cache, renewed every 6 hours; the cache deletes anything not renewed within 14 days. Settings (admins, access, feature switches, rule defaults, practice timezone, schedulable roles) are also kept in a custom data table (namespace `canvas_medical__provider_availability`), so they are never lost that way. Installing 0.28.0 copies settings saved by earlier versions into the table.
 
 ## Bulk CSV import
 

@@ -116,9 +116,15 @@ def _make_request(staff_id: str | None = _STAFF_HEX) -> MagicMock:
 
 
 class TestCheckWriteAccess:
-    def test_empty_secret_allows_any_staff(self):
-        """Unset/empty allowed-staff-keys → any logged-in staff is allowed."""
-        assert _check_write_access(_make_request(), secrets={}) is None
+    def test_no_admins_saved_denies_other_staff(self):
+        """No admins saved and an empty secret: only Canvas Support may make admin changes."""
+        denied = _check_write_access(_make_request(), secrets={})
+        assert denied is not None and denied[0].status_code == HTTPStatus.FORBIDDEN
+
+    def test_no_admins_saved_allows_canvas_support(self):
+        from provider_availability.engine.access import CANVAS_SUPPORT_KEY
+
+        assert _check_write_access(_make_request(CANVAS_SUPPORT_KEY), secrets={}) is None
 
     def test_listed_staff_undashed_allowed(self):
         assert (
@@ -2431,7 +2437,7 @@ class TestFormFallbackSaves:
     @patch(f"{MODULE}._reconcile_availability_to_roles", return_value=[])
     @patch(f"{MODULE}.set_schedulable_roles")
     def test_roles_save_through_the_fallback(self, mock_set, mock_reconcile):
-        handler = _make_handler(staff_id=_STAFF_HEX)
+        handler = _make_handler(staff_id=_STAFF_HEX, secrets={"allowed-staff-keys": _STAFF_HEX})
 
         result = handler._do_dispatch("PUT", "/roles", {"schedulable_roles": ["md", "cc"]})
 

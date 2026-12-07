@@ -7,12 +7,10 @@ The rules, in order:
    picked in Settings, anyone in the ``allowed-staff-keys`` plugin secret, and
    Canvas Support. Canvas Support (the staff key every instance is created with)
    is always an admin, so a practice is never locked out of Settings.
-   Until admins are first saved, and with nobody in the secret, every staff
-   member is an admin, which is how the plugin behaved before access control
-   existed; that is what lets a new practice name its admins. After that it
-   fails closed: if no saved admin is active, only the secret and Canvas
-   Support are admins. Settings warns when an admin role has no active staff or
-   an admin is deactivated, so it rarely comes to that.
+   It fails closed: with no admins saved, or none of them active, only the
+   secret and Canvas Support are admins, so a new practice has Canvas Support
+   name its first admins. Settings warns when an admin role has no active staff
+   or an admin is deactivated, so it rarely comes to that.
 2. Every staff member can view their own availability. They can edit it too,
    unless default access is "none".
 3. A scheduler in one or more editing groups can edit only the providers in
@@ -118,17 +116,11 @@ def secret_admin_ids(secrets: dict | None) -> set[str]:
 def admin_ids(secrets: dict | None, config: dict[str, Any] | None = None) -> set[str]:
     """Staff ids that are admins through Settings or the secret (Canvas Support is added in Access).
 
-    Empty before admins are first saved means everyone is an admin; empty after means
-    only Canvas Support is (see ``everyone_is_admin``).
+    Empty means only Canvas Support is an admin.
     """
     config = config if config is not None else get_access_config()
     admins = active_staff_ids(config.get("admin_role_codes", []), config.get("admin_staff_ids", []))
     return admins | _secret_admin_ids(secrets)
-
-
-def everyone_is_admin(admins: set[str], config: dict[str, Any]) -> bool:
-    """Only before admins are first saved, and with nobody in the secret."""
-    return not admins and not config.get("admins_saved")
 
 
 def effective_default_access(secrets: dict | None, config: dict[str, Any] | None = None) -> str:
@@ -161,7 +153,7 @@ class Access:
         config = get_access_config()
         sid = _canonical_id(staff_id)
         admins = admin_ids(secrets, config)
-        is_admin = bool(sid) and (sid == CANVAS_SUPPORT_KEY or sid in admins or everyone_is_admin(admins, config))
+        is_admin = bool(sid) and (sid == CANVAS_SUPPORT_KEY or sid in admins)
         group_providers: set[str] | None = None
         for group in config["groups"]:
             if sid and sid in {_canonical_id(s) for s in group["schedulers"]}:

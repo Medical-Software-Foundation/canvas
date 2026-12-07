@@ -1,8 +1,8 @@
 """Practice-wide settings: feature switches, new rule defaults, and access control.
 
-All three live in the plugin cache next to the rules, under their own keys, and
-``storage.refresh_all_ttls`` keeps them alive the same way it keeps the rules.
-A missing key means "never changed", so every getter returns the starting value
+All three are kept in the SavedSetting table and cached in front of it (see
+``storage.load_setting``), so they survive the cache deleting them. A setting
+never saved means "never changed", so every getter returns the starting value
 the practice had before these settings existed.
 """
 
@@ -13,10 +13,11 @@ from typing import Any
 
 from provider_availability.engine.storage import (
     ACCESS_KEY,
-    CACHE_TTL_SECONDS,
     FEATURES_KEY,
     RULE_DEFAULTS_KEY,
     _get_cache,
+    load_setting,
+    save_setting,
 )
 
 # Feature switches. The original five start on, which is how the plugin behaved
@@ -36,7 +37,7 @@ _MAX_GROUP_NAME = 80
 
 def get_features() -> dict[str, bool]:
     """Every feature and whether it is on. Unknown stored keys are dropped."""
-    stored = _get_cache().get(FEATURES_KEY) or {}
+    stored = load_setting(_get_cache(), FEATURES_KEY, {}) or {}
     return {name: bool(stored.get(name, name not in _STARTS_OFF)) for name in FEATURES}
 
 
@@ -53,7 +54,7 @@ def set_feature(name: str, on: bool, keep_existing_overrides: bool = True) -> di
     """Turn one feature on or off. Raises ValueError for an unknown feature."""
     if name not in FEATURES:
         raise ValueError(f"Unknown feature: {name}")
-    stored = dict(_get_cache().get(FEATURES_KEY) or {})
+    stored = dict(load_setting(_get_cache(), FEATURES_KEY, {}) or {})
     stored.update(get_features())
     stored[name] = bool(on)
     if name == "overrides":
@@ -61,7 +62,7 @@ def set_feature(name: str, on: bool, keep_existing_overrides: bool = True) -> di
     if name == "facility_rounds":
         # keep_existing_overrides doubles as "keep existing rounds" for this switch.
         stored[_KEEP_ROUNDS] = bool(on) or bool(keep_existing_overrides)
-    _get_cache().set(FEATURES_KEY, stored, timeout_seconds=CACHE_TTL_SECONDS)
+    save_setting(_get_cache(), FEATURES_KEY, stored)
     return get_features()
 
 
@@ -74,7 +75,7 @@ def rounds_drawn() -> bool:
     True while the feature is on. With it off, true only if the admin chose to
     keep the rounds that already existed when the switch was turned off.
     """
-    stored = _get_cache().get(FEATURES_KEY) or {}
+    stored = load_setting(_get_cache(), FEATURES_KEY, {}) or {}
     if stored.get("facility_rounds", False):
         return True
     return bool(stored.get(_KEEP_ROUNDS, False))
@@ -86,7 +87,7 @@ def overrides_applied() -> bool:
     True while the feature is on. With it off, true only if the admin chose to
     keep applying the overrides that already existed.
     """
-    stored = _get_cache().get(FEATURES_KEY) or {}
+    stored = load_setting(_get_cache(), FEATURES_KEY, {}) or {}
     if stored.get("overrides", True):
         return True
     return bool(stored.get(_KEEP_OVERRIDES, True))
@@ -101,7 +102,7 @@ def applied_overrides(rule: Any) -> list:
 
 def get_rule_defaults() -> dict[str, int]:
     """The values the Add form pre-fills on a new rule. All start at 0, as the form did."""
-    stored = _get_cache().get(RULE_DEFAULTS_KEY) or {}
+    stored = load_setting(_get_cache(), RULE_DEFAULTS_KEY, {}) or {}
     return {field: int(stored.get(field, 0) or 0) for field in _RULE_DEFAULT_FIELDS}
 
 
@@ -117,7 +118,7 @@ def set_rule_defaults(values: dict[str, Any]) -> dict[str, int]:
         if n < 0 or n > 10080:
             raise ValueError(f"{field} must be between 0 and 10080")
         cleaned[field] = n
-    _get_cache().set(RULE_DEFAULTS_KEY, cleaned, timeout_seconds=CACHE_TTL_SECONDS)
+    save_setting(_get_cache(), RULE_DEFAULTS_KEY, cleaned)
     return cleaned
 
 
@@ -132,7 +133,7 @@ def get_access_config() -> dict[str, Any]:
     ``admins_saved`` is true once admins have been saved: from then on an empty
     admin set means nobody but Canvas Support, not everyone.
     """
-    stored = _get_cache().get(ACCESS_KEY) or {}
+    stored = load_setting(_get_cache(), ACCESS_KEY, {}) or {}
     level = stored.get("default_access", DEFAULT_ACCESS)
     groups = [
         {
@@ -168,7 +169,7 @@ def _save_access_config(config: dict[str, Any]) -> dict[str, Any]:
     stored = {k: v for k, v in config.items() if k != "default_access_saved"}
     if not config.get("default_access_saved"):
         stored.pop("default_access", None)
-    _get_cache().set(ACCESS_KEY, stored, timeout_seconds=CACHE_TTL_SECONDS)
+    save_setting(_get_cache(), ACCESS_KEY, stored)
     return get_access_config()
 
 

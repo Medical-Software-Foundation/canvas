@@ -55,7 +55,6 @@ from provider_availability.engine.access import (
     CANVAS_SUPPORT_KEY,
     admin_ids,
     effective_default_access,
-    everyone_is_admin,
     role_names,
     roles_with_active_staff,
     secret_admin_ids,
@@ -2212,11 +2211,9 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
             "access": {**config, "default_access": effective_default_access(self.secrets, config)},
             "admins": [{"id": a, "name": names.get(a, "")} for a in sorted(admins)],
             "secret_admins": sorted(secret_admin_ids(self.secrets)),
-            # Where admin comes from now: Settings, the secret, everyone (before setup),
-            # or only Canvas Support (saved admins, none active).
-            "admins_from": "settings" if from_settings else (
-                "secret" if admins else ("everyone" if everyone_is_admin(admins, config) else "canvas_support")
-            ),
+            # Where admin comes from now: Settings, the secret, or only Canvas Support
+            # (no admins saved, or none of them active).
+            "admins_from": "settings" if from_settings else ("secret" if admins else "canvas_support"),
             "admin_warnings": _admin_warnings(config, {_canonical_id(i) for i in names}, saved_role_names),
             "roles": roles,
             # Names for the saved admin roles, including ones no active staff hold, which

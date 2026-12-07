@@ -355,23 +355,21 @@
     var lv = a.default_access;
     var admins = state.admins || [];
     var secretIds = state.secret_admins || [];
-    var everyone = state.admins_from === 'everyone';
     var line = function (label, names) { return '<div class="adm-line"><b>' + label + ':</b> ' + (names.length ? esc(names.join(', ')) : 'None') + '</div>'; };
     var selected = (a.admin_role_codes || []).length + (a.admin_staff_ids || []).length > 0;
-    $('set-admin-members').innerHTML = everyone && !selected ? '' :
+    $('set-admin-members').innerHTML = !selected ? '' :
       line('Roles', (a.admin_role_codes || []).map(roleName)) + line('People', (a.admin_staff_ids || []).map(staffName));
     var secretNames = secretIds.map(staffName).join(', ');
     var warnings = state.admin_warnings || [];
     $('set-admin-warn').innerHTML = warnings.length
       ? '<div class="rs warn"><b>Update the admins.</b>' + warnings.map(esc).join(' ') + '</div>'
       : '';
-    $('set-admin-note').textContent = everyone
-      ? 'No admins are selected, so every staff member is an admin. Select admins to limit who can change Settings.'
-      : state.admins_from === 'canvas_support'
-        ? 'None of the selected admins are active. Until active admins are selected, only Canvas Support can change Settings.'
-        : state.admins_from === 'secret'
-          ? (selected ? 'None of the selected admins are active.' : 'No admins are selected.') + ' Admins come from the allowed-staff-keys plugin secret: ' + secretNames + '.'
-          : (secretIds.length ? 'Always admins through the allowed-staff-keys plugin secret: ' + secretNames + '.' : '');
+    $('set-admin-note').textContent = state.admins_from === 'canvas_support'
+      ? (selected ? 'None of the selected admins are active. Until active admins are selected, only Canvas Support can change Settings.'
+                  : 'No admins are selected. Until admins are selected, only Canvas Support can change Settings.')
+      : state.admins_from === 'secret'
+        ? (selected ? 'None of the selected admins are active.' : 'No admins are selected.') + ' Admins come from the allowed-staff-keys plugin secret: ' + secretNames + '.'
+        : (secretIds.length ? 'Always admins through the allowed-staff-keys plugin secret: ' + secretNames + '.' : '');
     var limited = lv !== 'full' || (a.groups || []).length > 0;
     $('set-access-status').innerHTML = limited ? '' :
       '<div class="rs warn"><b>Every staff member can edit every provider.</b>Create an editing group or change default access to limit editing.</div>';

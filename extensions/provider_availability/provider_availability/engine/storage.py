@@ -1,4 +1,11 @@
-"""Cache-based storage for provider availability rules and admin blocks."""
+"""Storage for provider availability: rules and blocks in the plugin cache, settings in a table.
+
+The plugin cache deletes any key not renewed within 14 days, so practice settings
+(admins, access, feature switches, rule defaults, practice timezone, schedulable
+roles) are also kept in the ``SavedSetting`` table. The cache stays in front of the
+table so reading a setting costs no query; a cache miss reads the table and puts
+the value back.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +14,7 @@ from typing import Any
 from canvas_sdk.caching.plugins import get_cache
 
 from provider_availability.engine.models import AdminBlock, ProviderAvailabilityRule, RecurringBlock
+from provider_availability.models import SavedSetting
 
 INDEX_KEY = "pa:rules:index"
 BLOCK_INDEX_KEY = "pa:blocks:index"
@@ -39,6 +47,56 @@ TTL_REFRESH_INTERVAL_SECONDS = 6 * 60 * 60  # 6 hours between full TTL refreshes
 
 def _get_cache() -> Any:
     return get_cache()
+
+
+# ── Saved settings (kept in the SavedSetting table as well as the cache) ──
+
+SAVED_SETTING_KEYS = (FEATURES_KEY, RULE_DEFAULTS_KEY, ACCESS_KEY, PRACTICE_TZ_KEY, SCHEDULABLE_ROLES_KEY)
+
+
+def _saved_settings() -> Any:
+    return SavedSetting.objects
+
+
+def load_setting(cache: Any, key: str, unsaved: Any = None) -> Any:
+    """A saved setting: from the cache, else from the table (and put back in the cache).
+
+    ``unsaved`` is what a never-saved setting reads as. When it is not None it is
+    cached too, so a setting nobody has saved costs one query, not one per read.
+    """
+    value = cache.get(key)
+    if value is not None:
+        return value
+    row = _saved_settings().filter(key=key).first()
+    value = row.value if row is not None else unsaved
+    if value is not None:
+        cache.set(key, value, timeout_seconds=CACHE_TTL_SECONDS)
+    return value
+
+
+def save_setting(cache: Any, key: str, value: Any) -> None:
+    """Save a setting to the table and the cache."""
+    _saved_settings().update_or_create(key=key, defaults={"value": value})
+    cache.set(key, value, timeout_seconds=CACHE_TTL_SECONDS)
+
+
+def copy_settings_to_table() -> int:
+    """Save to the table any setting the cache holds and the table lacks.
+
+    Runs on install, so settings saved before 0.28.0 (cache only) are kept in the
+    table from the first install of this version. Returns how many were copied.
+    """
+    cache = _get_cache()
+    in_table = set(_saved_settings().filter(key__in=SAVED_SETTING_KEYS).values_list("key", flat=True))
+    copied = 0
+    for key in SAVED_SETTING_KEYS:
+        if key in in_table:
+            continue
+        value = cache.get(key)
+        if value is not None:
+            _saved_settings().update_or_create(key=key, defaults={"value": value})
+            copied = copied + 1
+    return copied
 
 
 # ── Rule CRUD ──────────────────────────────────────────────────────────
@@ -609,15 +667,13 @@ def refresh_all_ttls() -> int:
 
 def get_practice_timezone() -> str:
     """Get the practice timezone name, defaulting to UTC."""
-    cache = _get_cache()
-    val = cache.get(PRACTICE_TZ_KEY)
+    val = load_setting(_get_cache(), PRACTICE_TZ_KEY)
     return str(val) if val else "UTC"
 
 
 def set_practice_timezone(tz_name: str) -> None:
     """Store the practice timezone name."""
-    cache = _get_cache()
-    cache.set(PRACTICE_TZ_KEY, tz_name, timeout_seconds=CACHE_TTL_SECONDS)
+    save_setting(_get_cache(), PRACTICE_TZ_KEY, tz_name)
 
 
 # ── Schedulable roles ─────────────────────────────────────────────────
@@ -630,8 +686,7 @@ def get_schedulable_roles() -> list[str] | None:
     did before roles were configurable, so an upgrade changes nobody's
     bookability until a practice saves its own list.
     """
-    cache = _get_cache()
-    val = cache.get(SCHEDULABLE_ROLES_KEY)
+    val = load_setting(_get_cache(), SCHEDULABLE_ROLES_KEY)
     if val is None:
         return None
     return list(val)
@@ -652,8 +707,7 @@ def set_seen_schedulable_ids(ids: list[str]) -> None:
 
 def set_schedulable_roles(codes: list[str]) -> None:
     """Store the schedulable role internal codes."""
-    cache = _get_cache()
-    cache.set(SCHEDULABLE_ROLES_KEY, codes, timeout_seconds=CACHE_TTL_SECONDS)
+    save_setting(_get_cache(), SCHEDULABLE_ROLES_KEY, codes)
 
 
 # ── Per-provider timezone ────────────────────────────────────────────

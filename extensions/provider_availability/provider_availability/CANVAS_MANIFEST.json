@@ -1,6 +1,6 @@
 {
     "sdk_version": "0.107.0",
-    "plugin_version": "0.27.11",
+    "plugin_version": "0.28.0",
     "name": "provider_availability",
     "description": "Provider availability engine with rule-based scheduling, real-time slot calculation, and admin configuration UI",
     "components": {
@@ -182,6 +182,10 @@
         "simpleapi-api-key",
         "allowed-staff-keys"
     ],
+    "custom_data": {
+        "namespace": "canvas_medical__provider_availability",
+        "access": "read_write"
+    },
     "tags": {
         "category": ["scheduling", "administration"],
         "workflow_stage": ["pre-visit"]

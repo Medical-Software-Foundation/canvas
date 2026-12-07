@@ -2,6 +2,7 @@
 
 import datetime as dt
 from pathlib import Path
+from types import SimpleNamespace
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -64,6 +65,9 @@ class QS(list):
 
     def order_by(self, *fields):
         return self
+
+    def first(self):
+        return self[0] if self else None
 
     def exclude(self, **conditions):
         """Drop rows whose attributes equal every condition (plain field names only)."""
@@ -175,6 +179,31 @@ class FakeCache:
 
     def get_many(self, keys):
         return {k: self.data[k] for k in keys if k in self.data}
+
+
+class FakeSavedSettings:
+    """In-memory stand-in for SavedSetting.objects. ``queries`` counts filter() calls."""
+
+    def __init__(self):
+        self.rows = {}
+        self.queries = 0
+
+    def filter(self, key=None, key__in=None):
+        self.queries += 1
+        keys = [key] if key is not None else list(key__in or [])
+        return QS(SimpleNamespace(key=k, value=self.rows[k]) for k in keys if k in self.rows)
+
+    def update_or_create(self, key, defaults):
+        self.rows[key] = defaults["value"]
+        return SimpleNamespace(key=key, value=defaults["value"]), True
+
+
+@pytest.fixture(autouse=True)
+def saved_settings():
+    """The SavedSetting table starts empty."""
+    table = FakeSavedSettings()
+    with patch("provider_availability.engine.storage._saved_settings", return_value=table):
+        yield table
 
 
 @pytest.fixture(autouse=True)

@@ -7,6 +7,7 @@ from http import HTTPStatus
 from unittest.mock import DEFAULT, MagicMock, call, patch
 
 from provider_availability.api.csv_import_api import CSVImportAPI
+from provider_availability.engine.access import CANVAS_SUPPORT_KEY
 from provider_availability.engine.models import ProviderAvailabilityRule
 
 CSV_MODULE = "provider_availability.api.csv_import_api"
@@ -30,6 +31,8 @@ def _parse(response) -> tuple[dict, int]:
 def _handler(json_body: dict | None = None, secrets: dict | None = None) -> CSVImportAPI:
     handler = CSVImportAPI(MagicMock())
     handler.request = MagicMock()
+    # Import is admin-only; Canvas Support is an admin before any are saved.
+    handler.request.headers = {"canvas-logged-in-user-id": CANVAS_SUPPORT_KEY}
     handler.request.json.return_value = json_body or {}
     handler.secrets = secrets or {}
     return handler

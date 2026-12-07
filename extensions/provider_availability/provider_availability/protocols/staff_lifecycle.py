@@ -25,6 +25,7 @@ from provider_availability.engine.event_sync import (
     sync_provider_availability,
 )
 from provider_availability.engine.storage import (
+    copy_settings_to_table,
     delete_rules_for_provider,
     get_all_blocks,
     get_all_recurring_blocks,
@@ -153,6 +154,16 @@ class OnPluginInstalled(BaseProtocol):
             cal_created,
             cal_skipped,
         )
+
+        # Settings saved before 0.28.0 are only in the cache; keep them in the
+        # table too, so they outlive the cache. A failure is logged with its
+        # traceback and install carries on; the next install tries again.
+        try:
+            copied = copy_settings_to_table()
+            if copied:
+                log.info("OnPluginInstalled: copied %d settings to the table", copied)
+        except Exception:
+            log_job_failure("install_copy_settings")
 
         # Step 2: Decide whether a full event resync is warranted.
         # A full resync rebuilds every plugin event across all calendars,
