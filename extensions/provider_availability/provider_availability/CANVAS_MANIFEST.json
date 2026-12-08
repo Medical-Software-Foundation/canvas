@@ -1,6 +1,6 @@
 {
     "sdk_version": "0.107.0",
-    "plugin_version": "0.28.0",
+    "plugin_version": "0.28.1",
     "name": "provider_availability",
     "description": "Provider availability engine with rule-based scheduling, real-time slot calculation, and admin configuration UI",
     "components": {
@@ -57,6 +57,15 @@
                     "event": "",
                     "read": ["Calendar", "Event", "PracticeLocation", "Staff", "StaffRole"],
                     "write": ["Calendar", "Event"]
+                }
+            },
+            {
+                "class": "provider_availability.protocols.settings_copy:CopySettingsOnInstall",
+                "description": "On plugin install or update: copies settings saved before 0.28.0 into the plugin's settings table",
+                "data_access": {
+                    "event": "",
+                    "read": [],
+                    "write": []
                 }
             },
             {

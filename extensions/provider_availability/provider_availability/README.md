@@ -56,7 +56,7 @@ A practice that restricted the plugin with the `allowed-staff-keys` secret start
 | Facility blocks | Saved facility blocks stay on calendars and can still be edited or deleted; no new ones |
 | Appointment buffers | Keep each buffer until its appointment ends, or remove them now |
 | Lead time | Keep blocks until they expire (within a day), or remove them now |
-| Holds | Keep holds until they end, or remove them now. The Hold rule type is hidden |
+| Holds | Keep existing holds working (each still opens its days for booking as they arrive; no new ones), or remove them now. The Hold rule type is hidden |
 | Date overrides | Keep applying existing overrides (no new ones), or stop applying them (those dates go back to regular hours) |
 | Provider timezones | Every provider moves to the practice timezone and their events are redrawn |
 

@@ -58,20 +58,28 @@ def _saved_settings() -> Any:
     return SavedSetting.objects
 
 
+# Cached in place of a setting nobody has saved, so the table is asked once, not on
+# every read. A real setting is never this dict.
+_NEVER_SAVED = {"pa_never_saved": True}
+
+
 def load_setting(cache: Any, key: str, unsaved: Any = None) -> Any:
     """A saved setting: from the cache, else from the table (and put back in the cache).
 
-    ``unsaved`` is what a never-saved setting reads as. When it is not None it is
-    cached too, so a setting nobody has saved costs one query, not one per read.
+    ``unsaved`` is what a never-saved setting reads as. Either way the answer is
+    cached, so a setting nobody has saved costs one query, not one per read.
     """
     value = cache.get(key)
+    if value == _NEVER_SAVED:
+        return unsaved
     if value is not None:
         return value
     row = _saved_settings().filter(key=key).first()
-    value = row.value if row is not None else unsaved
-    if value is not None:
-        cache.set(key, value, timeout_seconds=CACHE_TTL_SECONDS)
-    return value
+    if row is None:
+        cache.set(key, _NEVER_SAVED, timeout_seconds=CACHE_TTL_SECONDS)
+        return unsaved
+    cache.set(key, row.value, timeout_seconds=CACHE_TTL_SECONDS)
+    return row.value
 
 
 def save_setting(cache: Any, key: str, value: Any) -> None:
@@ -93,7 +101,7 @@ def copy_settings_to_table() -> int:
         if key in in_table:
             continue
         value = cache.get(key)
-        if value is not None:
+        if value is not None and value != _NEVER_SAVED:
             _saved_settings().update_or_create(key=key, defaults={"value": value})
             copied = copied + 1
     return copied

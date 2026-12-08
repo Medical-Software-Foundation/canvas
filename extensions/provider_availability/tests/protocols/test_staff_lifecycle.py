@@ -2,8 +2,6 @@
 
 from unittest.mock import MagicMock, call, patch
 
-import pytest
-
 from provider_availability.protocols.staff_lifecycle import (
     OnPluginInstalled,
     OnStaffActivated,
@@ -12,13 +10,6 @@ from provider_availability.protocols.staff_lifecycle import (
 
 
 SL_MODULE = "provider_availability.protocols.staff_lifecycle"
-
-
-@pytest.fixture(autouse=True)
-def _settings_already_in_table():
-    """Install copies cached settings to the table; tests/engine/test_saved_settings.py covers that."""
-    with patch(f"{SL_MODULE}.copy_settings_to_table", return_value=0):
-        yield
 
 
 class TestOnStaffActivated:

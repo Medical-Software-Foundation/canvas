@@ -1491,6 +1491,11 @@ function _formApiCall(path, opts) {
   // The server's form-action endpoint processes the write and redirects to the admin page
   // with fresh pre-rendered data.
   var method = (opts.method || 'GET').toUpperCase();
+  // The form-action endpoint has no Settings routes, so Settings reports the failure
+  // instead of loading empty or reloading the page with an unknown-route error.
+  if (/^\/?settings(\/|$)/.test(String(path))) {
+    return Promise.resolve({ error: 'Settings can\'t be loaded or saved in this window.' });
+  }
   if (method === 'GET') {
     // Can't do GET data fetches via form fallback; return empty to trigger preloaded path
     return Promise.resolve({});

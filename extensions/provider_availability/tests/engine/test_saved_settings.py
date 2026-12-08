@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock, call, patch
 
+import pytest
+
 from provider_availability.engine import settings, storage
 from provider_availability.engine.storage import (
     ACCESS_KEY,
@@ -13,10 +15,10 @@ from provider_availability.engine.storage import (
     load_setting,
     save_setting,
 )
-from provider_availability.protocols.staff_lifecycle import OnPluginInstalled
+from provider_availability.protocols.settings_copy import CopySettingsOnInstall
 from tests.conftest import FakeCache
 
-SL_MODULE = "provider_availability.protocols.staff_lifecycle"
+SC_MODULE = "provider_availability.protocols.settings_copy"
 ADMIN = "a" * 32
 
 
@@ -44,10 +46,27 @@ class TestLoadSetting:
         assert saved_settings.queries == 1
         assert saved_settings.rows == {}
 
-    def test_no_starting_value_caches_nothing(self, saved_settings):
+    def test_a_never_saved_setting_with_no_starting_value_costs_one_query(self, saved_settings):
         cache = FakeCache()
-        assert load_setting(cache, SCHEDULABLE_ROLES_KEY) is None
-        assert cache.data == {}
+        for _ in range(3):
+            assert load_setting(cache, SCHEDULABLE_ROLES_KEY) is None
+        assert saved_settings.queries == 1
+
+    def test_never_saved_practice_timezone_costs_one_query(self, saved_settings):
+        cache = FakeCache()
+        with patch("provider_availability.engine.storage._get_cache", return_value=cache):
+            for _ in range(200):
+                assert storage.get_practice_timezone() == "UTC"
+            assert storage.get_schedulable_roles() is None
+            assert storage.get_schedulable_roles() is None
+        assert saved_settings.queries == 2
+
+    def test_saving_replaces_the_never_saved_marker(self, saved_settings):
+        cache = FakeCache()
+        with patch("provider_availability.engine.storage._get_cache", return_value=cache):
+            assert storage.get_schedulable_roles() is None
+            storage.set_schedulable_roles(["MD"])
+            assert storage.get_schedulable_roles() == ["MD"]
 
 
 class TestSaveSetting:
@@ -95,34 +114,26 @@ class TestCopySettingsToTable:
         # The table's own value wins over an older cached one.
         assert saved_settings.rows == {ACCESS_KEY: {"admin_staff_ids": [ADMIN]}, FEATURES_KEY: {"holds": True}}
 
+    def test_the_never_saved_marker_is_not_copied(self, saved_settings):
+        cache = FakeCache()
+        load_setting(cache, ACCESS_KEY, {})
+        with patch("provider_availability.engine.storage._get_cache", return_value=cache):
+            assert copy_settings_to_table() == 0
+        assert saved_settings.rows == {}
+
     def test_nothing_cached_copies_nothing(self, saved_settings):
         with patch("provider_availability.engine.storage._get_cache", return_value=FakeCache()):
             assert copy_settings_to_table() == 0
         assert saved_settings.rows == {}
 
 
-class TestInstallCopiesSettings:
-    def _install(self, copy):
-        handler = OnPluginInstalled(MagicMock())
-        with patch(f"{SL_MODULE}.get_schedulable_staff", return_value=[]), \
-             patch("provider_availability.engine.admin_calendar.CalendarModel.objects"), \
-             patch(f"{SL_MODULE}.copy_settings_to_table", copy), \
-             patch(f"{SL_MODULE}.is_first_install", return_value=False), \
-             patch(f"{SL_MODULE}._event_layout_marker", return_value="1.0"), \
-             patch(f"{SL_MODULE}.get_synced_version", return_value="1.0"), \
-             patch(f"{SL_MODULE}.log_job_failure") as failure:
-            result = handler.compute()
-        return result, failure
-
-    def test_install_copies_settings(self):
-        copy = MagicMock(return_value=2)
-        result, failure = self._install(copy)
+class TestCopySettingsOnInstall:
+    def test_copies_settings_and_returns_no_effects(self):
+        with patch(f"{SC_MODULE}.copy_settings_to_table", return_value=2) as copy:
+            assert CopySettingsOnInstall(MagicMock()).compute() == []
         assert copy.mock_calls == [call()]
-        assert failure.mock_calls == []
-        assert result == []
 
-    def test_a_failed_copy_is_logged_and_install_carries_on(self):
-        copy = MagicMock(side_effect=RuntimeError("table"))
-        result, failure = self._install(copy)
-        assert failure.mock_calls == [call("install_copy_settings")]
-        assert result == []
+    def test_a_failed_copy_is_raised(self):
+        with patch(f"{SC_MODULE}.copy_settings_to_table", side_effect=RuntimeError("table")):
+            with pytest.raises(RuntimeError):
+                CopySettingsOnInstall(MagicMock()).compute()

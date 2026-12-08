@@ -52,15 +52,43 @@ class TestGates:
             assert build_provider_lead_time_effects(P1, [ProviderAvailabilityRule(provider_id=P1)]) == []
         assert mock_delete.mock_calls == []
 
-    def test_holds_off_stops_refresh_and_drawing(self):
+    def test_holds_off_and_removed_stops_refresh_and_drawing(self):
         from provider_availability.engine.event_sync import _build_hold_block_events, build_provider_hold_refresh_effects
 
-        settings.set_feature("holds", False)
+        settings.set_feature("holds", False, keep_existing_overrides=False)
         hold = RecurringBlock(provider_id=P1, hold_type="same_day")
         with patch("provider_availability.engine.event_sync.get_admin_calendars") as mock_cals:
             assert build_provider_hold_refresh_effects(P1, [hold]) == []
             assert _build_hold_block_events(hold) == []
         assert mock_cals.mock_calls == []
+
+    def test_kept_holds_keep_refreshing_and_drawing(self):
+        from zoneinfo import ZoneInfo
+
+        from provider_availability.engine.event_sync import _build_hold_block_events, build_provider_hold_refresh_effects
+
+        settings.set_feature("holds", False, keep_existing_overrides=True)
+        assert settings.holds_drawn() is True
+        hold = RecurringBlock(provider_id=P1, hold_type="same_day", is_active=True, weekly_schedule={
+            day: [TimeWindow(start=dt.time(8, 0), end=dt.time(10, 0))]
+            for day in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+        })
+        es = "provider_availability.engine.event_sync"
+        with patch(f"{es}.get_admin_calendar_id", return_value=("cal-1", [])), \
+             patch(f"{es}.provider_tz", return_value=ZoneInfo("UTC")), \
+             patch(f"{es}._get_provider_override_map", return_value={}), \
+             patch(f"{es}.EventEffect"):
+            assert len(_build_hold_block_events(hold)) > 0
+        with patch(f"{es}.get_admin_calendars", return_value=[MagicMock(id="cal-1")]), \
+             patch(f"{es}._hold_event_ids", return_value=[]), \
+             patch(f"{es}._build_hold_block_events", return_value=["e"]):
+            assert build_provider_hold_refresh_effects(P1, [hold]) == ["e"]
+
+    def test_holds_turned_off_before_the_keep_choice_was_saved_stay_undrawn(self, settings_cache):
+        from provider_availability.engine.storage import FEATURES_KEY
+
+        settings_cache.data[FEATURES_KEY] = {"holds": False}
+        assert settings.holds_drawn() is False
 
     def test_overrides_keep_or_stop(self):
         rule = ProviderAvailabilityRule(provider_id=P1, date_overrides=[DateOverride(date=dt.date(2026, 11, 26), is_closed=True)])
@@ -244,10 +272,23 @@ class TestApply:
     def test_stop_overrides_resyncs_providers_with_overrides(self):
         rule = ProviderAvailabilityRule(provider_id=P1, date_overrides=[DateOverride(date=dt.date(2026, 11, 26), is_closed=True)])
         with patch(f"{MOD}.get_all_rules", return_value=[rule, ProviderAvailabilityRule(provider_id="z" * 32)]), \
-             patch(f"{MOD}._resync_availability", return_value=["s"]) as mock_resync:
+             patch(f"{MOD}._resync_availability", return_value=["s"]) as mock_resync, \
+             patch(f"{MOD}.get_all_recurring_blocks", return_value=[]):
             assert features.apply_feature_change("overrides", False, "stop") == ["s"]
         assert mock_resync.mock_calls == [call([P1])]
         assert settings.overrides_applied() is False
+
+    def test_switching_overrides_redraws_those_providers_recurring_blocks(self):
+        rule = ProviderAvailabilityRule(provider_id=P1, date_overrides=[DateOverride(date=dt.date(2026, 11, 26), is_closed=True)])
+        lunch = RecurringBlock(provider_id=P1, reason="Lunch")
+        other = RecurringBlock(provider_id="z" * 32, reason="Lunch")
+        for on, choice in ((False, "stop"), (True, "")):
+            with patch(f"{MOD}.get_all_rules", return_value=[rule]), \
+                 patch(f"{MOD}._resync_availability", return_value=[]), \
+                 patch(f"{MOD}.get_all_recurring_blocks", return_value=[lunch, other]), \
+                 patch(f"{MOD}.build_recurring_blocks_resync_effects", return_value=["rb"]) as mock_rb:
+                assert features.apply_feature_change("overrides", on, choice) == ["rb"]
+            assert mock_rb.mock_calls == [call([lunch])]
 
     def test_stop_overrides_recounts_rounds_with_overrides(self):
         day = DateOverride(date=dt.date(2026, 11, 26), is_closed=True)
@@ -255,6 +296,7 @@ class TestApply:
         plain = ProviderAvailabilityRule(provider_id="y" * 32, date_overrides=[day])
         with patch(f"{MOD}.get_all_rules", return_value=[round_rule, plain]), \
              patch(f"{MOD}._resync_availability", return_value=["s"]), \
+             patch(f"{MOD}.get_all_recurring_blocks", return_value=[]), \
              patch("provider_availability.engine.round_limits.refresh_provider", return_value=["r"]) as mock_refresh:
             assert features.apply_feature_change("overrides", False, "stop") == ["s", "r"]
         # Only the provider whose round had an override; the other has no round to recount.

@@ -62,6 +62,9 @@ def set_feature(name: str, on: bool, keep_existing_overrides: bool = True) -> di
     if name == "facility_rounds":
         # keep_existing_overrides doubles as "keep existing rounds" for this switch.
         stored[_KEEP_ROUNDS] = bool(on) or bool(keep_existing_overrides)
+    if name == "holds":
+        # And as "keep existing holds" for this one.
+        stored[_KEEP_HOLDS] = bool(on) or bool(keep_existing_overrides)
     save_setting(_get_cache(), FEATURES_KEY, stored)
     return get_features()
 
@@ -79,6 +82,23 @@ def rounds_drawn() -> bool:
     if stored.get("facility_rounds", False):
         return True
     return bool(stored.get(_KEEP_ROUNDS, False))
+
+
+_KEEP_HOLDS = "holds_keep_existing"
+
+
+def holds_drawn() -> bool:
+    """Whether saved holds are drawn and refreshed on calendars.
+
+    True while the feature is on. With it off, true only if the admin chose to
+    keep the existing holds: they keep releasing each day as it arrives and are
+    redrawn when edited, though no new holds can be added. A switch turned off
+    before 0.28.1 has no choice saved and reads as not drawn, as it did then.
+    """
+    stored = load_setting(_get_cache(), FEATURES_KEY, {}) or {}
+    if stored.get("holds", True):
+        return True
+    return bool(stored.get(_KEEP_HOLDS, False))
 
 
 def overrides_applied() -> bool:

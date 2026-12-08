@@ -9,7 +9,8 @@ Choices per feature (``choice`` in ``apply_feature_change``):
 
 - buffers: "keep" (each buffer stays until its appointment passes) or "remove"
 - lead_time: "keep" (blocks run out on their own, within a day) or "remove"
-- holds: "keep" (until their dates pass) or "remove"
+- holds: "keep" (existing holds keep working, releasing each day as it arrives;
+  no new ones) or "remove"
 - overrides: "keep" (existing overrides keep applying; no new ones) or "stop"
   (those dates go back to regular hours)
 - provider_timezones: no choice; every provider moves to the practice timezone
@@ -370,10 +371,15 @@ def apply_feature_change(feature: str, on: bool, choice: str = "") -> list[Effec
             rules = get_all_rules()
             with_overrides = sorted({r.provider_id for r in rules if r.date_overrides})
             effects = _resync_availability(with_overrides)
+            # Recurring blocks (lunch and similar) skip override dates, so they are redrawn too.
+            effects.extend(build_recurring_blocks_resync_effects(
+                [rb for rb in get_all_recurring_blocks() if rb.provider_id in with_overrides]
+            ))
             # A round's hours on its override dates moved, so its "Round full" blocks are recounted.
             effects.extend(refresh_round_limits_for(with_overrides, [r for r in rules if r.date_overrides]))
     else:
-        set_feature(feature, on)
+        # For holds, keep_existing_overrides means "keep existing holds" (settings.holds_drawn).
+        set_feature(feature, on, keep_existing_overrides=(choice != "remove"))
         if not on and choice == "remove":
             effects = _delete_future(feature, now)
         elif on and feature == "lead_time":

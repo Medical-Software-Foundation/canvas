@@ -195,6 +195,16 @@ class TestGroups:
         _, code = _parse(_handler(path_params={"group_id": group_id}).remove_group()[0])
         assert code == HTTPStatus.NOT_FOUND
 
+    def test_dashed_staff_ids_are_saved_undashed(self):
+        def dashed(i):
+            return f"{i[:8]}-{i[8:12]}-{i[12:16]}-{i[16:20]}-{i[20:]}"
+
+        body = {"name": "Boise", "schedulers": [dashed(SCHED)], "providers": [dashed(PROV1)]}
+        data, code = _parse(_handler(json_body=body).post_group()[0])
+        assert code == HTTPStatus.OK
+        assert data["group"]["schedulers"] == [SCHED]
+        assert data["group"]["providers"] == [PROV1]
+
     def test_inactive_staff_are_rejected(self):
         body = {"name": "Boise", "schedulers": ["f" * 32], "providers": []}
         data, code = _parse(_handler(json_body=body).post_group()[0])

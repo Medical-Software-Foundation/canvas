@@ -2139,6 +2139,8 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         body, bad = self._object_body()
         if bad:
             return bad
+        if not is_feature_on("provider_timezones"):
+            return [JSONResponse({"error": "Provider timezones are turned off in Settings."}, status_code=HTTPStatus.BAD_REQUEST)]
         provider_ids = body.get("provider_ids", [])
         tz_name = body.get("timezone", "")
         if not provider_ids:
@@ -2360,12 +2362,15 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         body, bad = self._object_body()
         if bad:
             return bad
-        active = {s["id"] for s in get_staff_directory()}
+        active = {_canonical_id(s["id"]) for s in get_staff_directory()}
         schedulers = body.get("schedulers", [])
         providers = body.get("providers", [])
         if not isinstance(schedulers, list) or not isinstance(providers, list):
             return self._bad_request("schedulers and providers must be lists of staff ids")
-        unknown = [str(x) for x in [*schedulers, *providers] if str(x) not in active]
+        # Saved ids are undashed, as put_access saves them; dashed ids are converted first.
+        schedulers = [_canonical_id(str(x)) for x in schedulers]
+        providers = [_canonical_id(str(x)) for x in providers]
+        unknown = [x for x in [*schedulers, *providers] if x not in active]
         if unknown:
             return self._bad_request(f"{len(unknown)} selected staff are not active Canvas staff")
         try:

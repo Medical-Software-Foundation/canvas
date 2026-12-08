@@ -893,6 +893,18 @@ class TestClearProviderTz:
 @pytest.mark.usefixtures("rounds_refresh")
 class TestSetProviderTzBulk:
     @patch(f"{MODULE}._check_write_access", return_value=None)
+    @patch(f"{MODULE}.set_provider_timezone")
+    def test_refused_while_provider_timezones_is_off(self, mock_set, mock_access):
+        from provider_availability.engine import settings
+
+        settings.set_feature("provider_timezones", False)
+        handler = _make_handler(json_body={"provider_ids": [BULK_P1], "timezone": "US/Eastern"})
+        data, code = _parse(handler.set_provider_tz_bulk()[0])
+        assert code == HTTPStatus.BAD_REQUEST
+        assert data["error"] == "Provider timezones are turned off in Settings."
+        assert mock_set.mock_calls == []
+
+    @patch(f"{MODULE}._check_write_access", return_value=None)
     def test_missing_provider_ids(self, mock_access):
         handler = _make_handler(json_body={"timezone": "US/Eastern"})
         result = handler.set_provider_tz_bulk()

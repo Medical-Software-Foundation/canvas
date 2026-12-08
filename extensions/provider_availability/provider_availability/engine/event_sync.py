@@ -37,7 +37,7 @@ from provider_availability.engine.models import (
     date_in_pattern,
 )
 from provider_availability.engine.roles import get_schedulable_provider_ids
-from provider_availability.engine.settings import applied_overrides, is_feature_on, rounds_drawn
+from provider_availability.engine.settings import applied_overrides, holds_drawn, is_feature_on, rounds_drawn
 from provider_availability.engine.storage import (
     get_blocks_for_provider,
     get_event_ids_many,
@@ -1294,8 +1294,8 @@ def _build_hold_block_events(block: RecurringBlock) -> list[Effect]:
     - next_day: blocks dates > today + 1 (today and tomorrow available)
     """
     effects: list[Effect] = []
-    if not is_feature_on("holds"):
-        # Switched off in Settings: no new hold events.
+    if not holds_drawn():
+        # Switched off in Settings with the holds removed: no hold events.
         return effects
     today = date.today()
 
@@ -1421,9 +1421,8 @@ def build_provider_hold_refresh_effects(
     events are found by title per provider, so the delete runs once per
     provider, not once per hold block.
     """
-    if not is_feature_on("holds"):
-        # Switched off in Settings: holds stop refreshing, so those already on
-        # calendars stay until their dates pass (or the admin removes them).
+    if not holds_drawn():
+        # Switched off in Settings with the holds removed: nothing to refresh.
         return []
     holds = [b for b in blocks if b.is_active and b.hold_type != "none"]
     if not holds:
