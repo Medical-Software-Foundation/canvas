@@ -17,40 +17,40 @@
   var FEATURES = [
     { k: 'facility_rounds', name: 'Facility rounds',
       descHtml: 'Adds the <b>Facility</b> option to Available. Round time shows on the schedule as open time, and visits booked in it get the facility as a label.',
-      title: 'Disable facility rounds', noun: 'facility rounds',
+      title: 'Disable facility rounds', one: 'facility round', noun: 'facility rounds',
       lead: 'The Facility option will be hidden, and new rounds can no longer be added.',
-      body: function (n) { return 'The Facility option will be hidden, and new rounds can no longer be added. ' + n + ' saved.'; },
+      body: function (n, one) { return 'The Facility option will be hidden, and new rounds can no longer be added. ' + n + (one ? ' is' : ' are') + ' saved.'; },
       choices: [['keep', 'Keep existing rounds bookable'], ['remove', 'Remove existing rounds from calendars; the rounds stay saved']] },
     { k: 'facility_blocks', name: 'Facility blocks',
       descHtml: 'Adds the <b>Facility</b> option to Blocked. The block shows on the schedule with the facility’s name, and selecting it lists the facility’s patients.',
-      title: 'Disable facility blocks', noun: 'upcoming facility blocks',
+      title: 'Disable facility blocks', one: 'upcoming facility block', noun: 'upcoming facility blocks',
       lead: 'The Facility option will be hidden, and new facility blocks can no longer be added.',
-      body: function (n) { return 'The Facility option will be hidden, and new facility blocks can no longer be added. ' + n + ' stay on provider calendars.'; },
+      body: function (n, one) { return 'The Facility option will be hidden, and new facility blocks can no longer be added. ' + n + (one ? ' stays' : ' stay') + ' on provider calendars.'; },
       choices: [['keep', 'Keep existing facility blocks; they can still be edited or deleted']] },
     { k: 'buffers', name: 'Appointment buffers', desc: 'Blocks time before and after new and rescheduled appointments. Existing appointments are not changed.',
-      title: 'Disable appointment buffers', noun: 'buffers',
+      title: 'Disable appointment buffers', one: 'buffer', noun: 'buffers',
       lead: 'New appointments will no longer receive buffers.',
-      body: function (n) { return 'New appointments will no longer receive buffers. ' + n + ' currently on provider calendars.'; },
+      body: function (n, one) { return 'New appointments will no longer receive buffers. ' + n + (one ? ' is' : ' are') + ' currently on provider calendars.'; },
       choices: [['keep', 'Keep existing buffers until their appointments end'], ['remove', 'Remove existing buffers now']] },
     { k: 'lead_time', name: 'Lead time', desc: 'Blocks booking within each rule\'s minimum lead time.',
-      title: 'Disable lead time', noun: 'lead time blocks',
+      title: 'Disable lead time', one: 'lead time block', noun: 'lead time blocks',
       lead: 'Lead time blocks will no longer be created.',
-      body: function (n) { return 'Lead time blocks will no longer be created. ' + n + ' currently on provider calendars.'; },
+      body: function (n, one) { return 'Lead time blocks will no longer be created. ' + n + (one ? ' is' : ' are') + ' currently on provider calendars.'; },
       choices: [['keep', 'Keep existing blocks until they expire'], ['remove', 'Remove existing blocks now']] },
     { k: 'holds', name: 'Same-day and next-day holds', desc: 'Reserves time that opens for booking the day before or the day of.',
-      title: 'Disable same-day and next-day holds', noun: 'holds',
+      title: 'Disable same-day and next-day holds', one: 'hold', noun: 'holds',
       lead: 'The Hold rule type will be hidden, and new holds can no longer be added.',
-      body: function (n) { return 'The Hold rule type will be hidden, and new holds can no longer be added. ' + n + ' currently on provider calendars.'; },
+      body: function (n, one) { return 'The Hold rule type will be hidden, and new holds can no longer be added. ' + n + (one ? ' is' : ' are') + ' currently on provider calendars.'; },
       choices: [['keep', 'Keep existing holds working'], ['remove', 'Remove existing holds now']] },
     { k: 'overrides', name: 'Date overrides', desc: 'Changes a provider\'s hours on specific dates.',
-      title: 'Disable date overrides', noun: 'upcoming overrides',
+      title: 'Disable date overrides', one: 'upcoming override', noun: 'upcoming overrides',
       lead: 'New date overrides can no longer be added.',
-      body: function (n) { return 'New date overrides can no longer be added. ' + n + ' change provider hours.'; },
+      body: function (n, one) { return 'New date overrides can no longer be added. ' + n + (one ? ' changes' : ' change') + ' provider hours.'; },
       choices: [['keep', 'Keep honoring overrides already saved'], ['stop', 'Ignore saved overrides; those dates use the weekly schedule again']] },
     { k: 'provider_timezones', name: 'Provider timezones', desc: 'Allows a provider to work in a timezone other than the practice timezone.',
-      title: 'Disable provider timezones', noun: 'providers with their own timezone',
+      title: 'Disable provider timezones', one: 'provider with their own timezone', noun: 'providers with their own timezone',
       lead: 'All providers will use the practice timezone.',
-      body: function (n) { return 'All providers will use the practice timezone. Hours for the ' + n + ' keep the same clock times in the practice timezone.'; },
+      body: function (n, one) { return 'All providers will use the practice timezone. Hours for the ' + n + ' keep the same clock times in the practice timezone.'; },
       choices: [['move', 'Move these providers to the practice timezone']] }
   ];
   var LEVELS = {
@@ -141,10 +141,7 @@
     if (!d) return head + '<p>' + esc(f.lead) + ' Checking calendars\u2026</p><div class="acts">' + acts(false);
     // Nothing on calendars: there is nothing to keep or remove, so no question.
     if (!d.total) return head + '<p>' + esc(f.lead) + ' Nothing on calendars right now.</p><div class="acts">' + acts(true);
-    var countText = d.total + ' ' + f.noun + (d.total === 1 ? ' is' : ' are');
-    if (f.k === 'provider_timezones') countText = plural(d.total, 'provider with their own timezone', 'providers with their own timezone');
-    if (f.k === 'overrides') countText = plural(d.total, 'upcoming override', 'upcoming overrides');
-    var body = f.body(countText) + (f.k === 'provider_timezones' ? tzExample(d) : '');
+    var body = f.body(plural(d.total, f.one, f.noun), d.total === 1) + (f.k === 'provider_timezones' ? tzExample(d) : '');
     return head + '<p>' + esc(body) + '</p>' +
       '<div class="opts">' + f.choices.map(function (c, i) {
         return '<label class="ax-check"><input type="radio" name="set-ask" value="' + c[0] + '"' + (i === 0 ? ' checked' : '') + '>' + esc(c[1]) + '</label>';

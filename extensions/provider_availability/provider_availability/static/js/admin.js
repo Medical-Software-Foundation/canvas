@@ -274,6 +274,26 @@ function providerTz(pid) {
   return (p && p.provider_timezone) || _practiceTz;
 }
 
+/** "This was created for A and B. Apply changes to all?" Names up to 3 providers, then "+ N more". */
+function _groupBannerText(names, count) {
+  if (names.length < 2) return 'This was created for ' + count + ' providers. Apply changes to all?';
+  var who;
+  if (names.length === 2) who = names[0] + ' and ' + names[1];
+  else if (names.length === 3) who = names[0] + ', ' + names[1] + ' and ' + names[2];
+  else who = names.slice(0, 3).join(', ') + ' + ' + (names.length - 3) + ' more';
+  return 'This was created for ' + who + '. Apply changes to all?';
+}
+
+/** Names of the providers holding any item in ``key`` (rules, blocks…) with this group_id. */
+function _groupProviderNames(key, groupId) {
+  var names = [];
+  _overviewData.forEach(function(p) {
+    var hit = (p[key] || []).some(function(x) { return x.group_id === groupId; });
+    if (hit) names.push(p.provider_name || p.provider_id);
+  });
+  return names;
+}
+
 /** Merge overview data into _providerTzMap (non-destructive — keeps entries not in overview). */
 function _syncProviderTzMapFromOverview() {
   _overviewData.forEach(function(p) {
@@ -2528,7 +2548,7 @@ function editRule(ruleJson) {
     });
     if (groupCount > 1) {
       document.getElementById('group-banner').style.display = '';
-      document.getElementById('group-banner-text').textContent = 'This was created for ' + groupCount + ' providers. Apply changes to all?';
+      document.getElementById('group-banner-text').textContent = _groupBannerText(_groupProviderNames('rules', r.group_id), groupCount);
     }
   }
 
@@ -2588,7 +2608,7 @@ function editRecurringBlock(blockJson) {
     });
     if (groupCount > 1) {
       document.getElementById('group-banner').style.display = '';
-      document.getElementById('group-banner-text').textContent = 'This was created for ' + groupCount + ' providers. Apply changes to all?';
+      document.getElementById('group-banner-text').textContent = _groupBannerText(_groupProviderNames('recurring_blocks', b.group_id), groupCount);
     }
   }
 
@@ -2671,7 +2691,7 @@ function editBlock(blockJson) {
     });
     if (providerCount > 1) {
       document.getElementById('group-banner').style.display = '';
-      document.getElementById('group-banner-text').textContent = 'This was created for ' + providerCount + ' providers. Apply changes to all?';
+      document.getElementById('group-banner-text').textContent = _groupBannerText(_groupProviderNames('blocks', b.group_id), providerCount);
     }
   }
 }
