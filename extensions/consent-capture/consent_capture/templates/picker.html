@@ -28,10 +28,17 @@
     /* Every screen fits the window: header and footer stay put, only the middle scrolls. */
     .view { display: none; }
     .view.active { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-    /* Under 900px wide (an iPad held upright) Canvas shows the window full screen and
-       adds its own back-arrow bar above it (4vh plus padding), which pushes the bottom
-       of the window off screen. Leave that much room so the footer stays visible. */
-    @media (max-width: 899px) { .view.active { height: calc(100% - 4vh - 16px); } }
+    /* While the signer has the device the window fills the screen: an opaque frosted
+       background hides the chart, and the screen sits on a big card in the middle. */
+    body.patient-mode { background: linear-gradient(150deg, #dcecf1 0%, #eef3f7 45%, #e3e9f2 100%); }
+    body.patient-mode .view.active {
+      width: min(1100px, calc(100% - 64px)); height: calc(100% - 64px); margin: 32px auto;
+      border-radius: 18px; overflow: hidden; background: var(--tint);
+      box-shadow: 0 18px 60px rgba(13,32,60,.20), 0 2px 10px rgba(13,32,60,.08);
+    }
+    @media (max-width: 700px), (max-height: 560px) {
+      body.patient-mode .view.active { width: calc(100% - 24px); height: calc(100% - 24px); margin: 12px auto; border-radius: 14px; }
+    }
     .pad { width: 100%; max-width: 700px; margin: 0 auto; padding: 0 32px; }
     .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; background: var(--tint); padding: 14px 0 20px; -webkit-overflow-scrolling: touch; }
     .hidden { display: none !important; }
@@ -461,16 +468,16 @@
     .vmsg { position: absolute; inset: 10px; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--secondary); font-size: 14px; padding: 24px; }
     .vmsg:empty { display: none; }
     #viewerView .scroll .pad { height: 100%; }
-    /* Phones and upright tablets: Canvas sizes the window to the full screen height
-       there, so browser bars (Safari's tab bar, Chrome's bottom toolbar) cover its
-       bottom edge. The whole screen scrolls instead, and the buttons follow the
-       content, with room below them to scroll clear of the bars. */
-    @media (max-width: 899px) {
-      .view.active { overflow-y: auto; -webkit-overflow-scrolling: touch; box-sizing: border-box; padding-bottom: 120px; background: var(--tint); }
-      .view.active > .scroll, .view.active > .signscroll { flex: none; min-height: 0; overflow: visible; }
-      .view.active > .footer, .view.active > .startbar { background: transparent; border-top: 0; }
-      #viewerView.active > .scroll { height: 60vh; }
-    }
+    /* Phones and upright tablets (a screen under 900px wide, set by __applyModalSize):
+       Canvas sizes the window to the full screen height there, so browser bars
+       (Safari's tab bar, Chrome's bottom toolbar) cover its bottom edge. The whole
+       screen scrolls instead, and the buttons follow the content, with room below them
+       to scroll clear of the bars. Keyed on the screen, not this frame's width, since
+       the 720px staff window on a computer is narrower than 900px too. */
+    body.narrow .view.active { overflow-y: auto; -webkit-overflow-scrolling: touch; box-sizing: border-box; padding-bottom: 120px; background: var(--tint); }
+    body.narrow .view.active > .scroll, body.narrow .view.active > .signscroll { flex: none; min-height: 0; overflow: visible; }
+    body.narrow .view.active > .footer, body.narrow .view.active > .startbar { background: transparent; border-top: 0; }
+    body.narrow #viewerView.active > .scroll { height: 60vh; }
 
     @media (max-width: 600px) {
       .pad { padding: 0 20px; }
@@ -858,31 +865,45 @@
       var a = s.availWidth || s.width || window.innerWidth || 1024;
       var b = s.availHeight || s.height || window.innerHeight || 768;
       var longSide = Math.max(a, b), shortSide = Math.min(a, b);
+      // The device's orientation, not this frame's: a 720px-wide window is a portrait
+      // frame even on a landscape iPad.
       var landscape = false;
-      try { landscape = !!(window.matchMedia && window.matchMedia('(orientation: landscape)').matches); } catch (e) {}
+      var ot = s.orientation && s.orientation.type;
+      if (ot) landscape = ot.indexOf('landscape') === 0;
+      else if (typeof window.orientation === 'number') landscape = Math.abs(window.orientation) === 90;
+      else landscape = a >= b;
       var screenW = landscape ? longSide : shortSide;
       var screenH = landscape ? shortSide : longSide;
       var w = Math.min(window.__wantW || 720, screenW - 40, Math.round(screenW * 0.96));
       var h = Math.min(window.__wantH || 820, screenH - 140, Math.round(screenH * 0.82));
-      // The window fills the screen the whole time it's open, so the chart behind it
-      // isn't visible while the signer has the device and a tap outside can't close
-      // it. The pixel size goes first: Canvas releases before September 2026 ignore a
-      // size with a unit and keep it.
+      // Canvas shows the window full screen on a screen under 900px wide.
+      if (document.body) document.body.classList.toggle('narrow', screenW < 900);
       var p = window.__consentPort;
-      if (p) {
-        try { p.postMessage({ type: 'RESIZE', width: w, height: h }); } catch (e) {}
-        // dvh is the height actually visible: on iPad Safari, 100vh includes the space
-        // under an open tab bar, which pushed the footer buttons off the bottom.
-        // 100vh first for browsers that don't know dvh (Safari before 15.4), which keep it.
-        try { p.postMessage({ type: 'RESIZE', width: '100vw', height: '100vh' }); } catch (e) {}
-        try { p.postMessage({ type: 'RESIZE', width: '100vw', height: '100dvh' }); } catch (e) {}
-      }
+      if (!p) return;
+      // Staff screens use the normal window size. The modal is not dismissible, so a tap
+      // outside it never closes it at any step.
+      try { p.postMessage({ type: 'RESIZE', width: w, height: h }); } catch (e) {}
+      if (!window.__patientMode) return;
+      // While the signer has the device, the window fills the screen and its own frosted
+      // background hides the chart; the content sits on a big card in the middle.
+      // The pixel size above goes first: Canvas releases before September 2026 ignore a
+      // size with a unit and keep it.
+      // dvh is the height actually visible: on iPad Safari, 100vh includes the space
+      // under an open tab bar, which pushed the footer buttons off the bottom.
+      // 100vh first for browsers that don't know dvh (Safari before 15.4), which keep it.
+      try { p.postMessage({ type: 'RESIZE', width: '100vw', height: '100vh' }); } catch (e) {}
+      try { p.postMessage({ type: 'RESIZE', width: '100vw', height: '100dvh' }); } catch (e) {}
     };
+    // Screens the signer sees while holding the device.
+    var PATIENT_VIEWS = { bhandoff: true, bsign: true, bhandback: true };
+    window.__patientMode = false;
     function resizeModal(w, h) { window.__wantW = w; window.__wantH = h; window.__applyModalSize(); }
     window.addEventListener('resize', function () { window.__applyModalSize(); });
     window.addEventListener('orientationchange', function () { setTimeout(function () { window.__applyModalSize(); }, 150); });
     function show(key) {
       for (var k in views) $(views[k]).classList.toggle('active', k === key);
+      window.__patientMode = !!PATIENT_VIEWS[key];
+      document.body.classList.toggle('patient-mode', window.__patientMode);
       resizeModal(720, 820);
       scrollTop();
     }

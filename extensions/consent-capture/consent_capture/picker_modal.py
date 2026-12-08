@@ -86,8 +86,11 @@ def build_picker_modal(patient_id, staff_id, secrets):
             "settings_url": SETTINGS_URL,
         },
     )
+    # Not dismissible: a tap outside the window or Escape never closes it, so the signer
+    # can't close it by accident while holding the device. Staff close it with its X.
     return LaunchModalEffect(
         target=LaunchModalEffect.TargetType.DEFAULT_MODAL,
         content=html,
         title="Consents",
+        dismissible=False,
     )
