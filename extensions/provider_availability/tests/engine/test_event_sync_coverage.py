@@ -253,9 +253,9 @@ class TestBuildRuleEventsDaily:
 
             result = _build_rule_events(rule)
 
-        # 1 daily recurring event + 1 one-off (only the open override) = 2.
-        # closed and empty-window overrides are skipped (line 202).
-        assert len(result) == 2
+        # The series splits around Mar 10-12 (2 events) + 1 one-off for the open override.
+        # Closed and empty-window overrides draw nothing on their day.
+        assert len(result) == 3
         oneoff_call = mock_event_effect.call_args_list[-1]
         # one-off has no recurrence_frequency kwarg
         assert "recurrence_frequency" not in oneoff_call.kwargs

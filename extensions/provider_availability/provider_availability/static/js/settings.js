@@ -337,7 +337,11 @@
   function providerList() {
     var seen = {};
     var list = (_providers || []).map(function (p) { seen[p.id] = true; return { id: String(p.id), name: p.name }; });
-    (state.access.groups || []).forEach(function (g) { g.providers.forEach(function (pid) { if (!seen[pid]) { seen[pid] = true; list.push({ id: pid, name: staffName(pid) }); } }); });
+    // Group members who are still active staff but no longer schedulable stay listed. Deactivated
+    // people are left out, so they come off the group on its next save instead of blocking it.
+    var active = {};
+    (state.staff || []).forEach(function (s) { active[s.id] = s.name; });
+    (state.access.groups || []).forEach(function (g) { g.providers.forEach(function (pid) { if (!seen[pid] && active[pid]) { seen[pid] = true; list.push({ id: pid, name: active[pid] }); } }); });
     return list;
   }
 

@@ -383,13 +383,18 @@ def apply_feature_change(feature: str, on: bool, choice: str = "") -> list[Effec
         if not on and choice == "remove":
             effects = _delete_future(feature, now)
         elif on and feature == "lead_time":
+            # Only schedulable providers, as the background job does: it never clears
+            # blocks drawn for anyone else.
+            schedulable = get_schedulable_provider_ids()
             for pid in _providers_with_schedules():
-                effects.extend(build_provider_lead_time_effects(pid, get_rules_for_provider(pid)))
+                if pid in schedulable:
+                    effects.extend(build_provider_lead_time_effects(pid, get_rules_for_provider(pid)))
         elif on and feature == "holds":
-            # Draw each provider's holds now rather than waiting for the background job.
+            # Draw each schedulable provider's holds now rather than waiting for the background job.
+            schedulable = get_schedulable_provider_ids()
             holds_by_provider: dict[str, list] = {}
             for rb in get_all_recurring_blocks():
-                if rb.is_active and rb.hold_type != "none":
+                if rb.is_active and rb.hold_type != "none" and rb.provider_id in schedulable:
                     holds_by_provider.setdefault(rb.provider_id, []).append(rb)
             for pid, blocks in holds_by_provider.items():
                 effects.extend(build_provider_hold_refresh_effects(pid, blocks))

@@ -2866,13 +2866,45 @@ class TestBuildRuleEventsDaily:
             mock_date.side_effect = lambda *a, **kw: date(*a, **kw)
             result = _build_rule_events(rule)
 
-        # 1 daily recurring event + 1 one-off for the open override (closed + empty skipped)
-        assert len(result) == 2
+        # The daily series skips all 3 override dates (Mar 10-12), so it splits in two;
+        # only the open override with hours gets a one-off event.
+        assert len(result) == 3
         kwargs = [c.kwargs for c in mock_ee.call_args_list]
+        series = [k for k in kwargs if "recurrence_frequency" in k]
+        assert [(k["starts_at"].date(), k["recurrence_ends_at"].date()) for k in series][0] == (
+            date(2026, 3, 2), date(2026, 3, 9)
+        )
+        assert series[1]["starts_at"].date() == date(2026, 3, 13)
         oneoffs = [k for k in kwargs if "recurrence_frequency" not in k]
         assert len(oneoffs) == 1
         assert oneoffs[0]["starts_at"].date() == date(2026, 3, 10)
 
+
+    @patch(f"{MODULE}.to_utc", side_effect=lambda x: x)
+    @patch(f"{MODULE}.localize_naive", side_effect=lambda x, tz: x.replace(tzinfo=UTC))
+    @patch(f"{MODULE}.provider_tz")
+    @patch(f"{MODULE}._get_calendar_id")
+    def test_every_other_day_series_skips_only_an_on_pattern_override(
+        self, mock_get_cal, mock_tz, mock_localize, mock_to_utc
+    ):
+        mock_tz.return_value = ZoneInfo("US/Eastern")
+        mock_get_cal.return_value = ("cal-1", [])
+        rule = ProviderAvailabilityRule(
+            id="rule-daily-2", provider_id=PROVIDER_ID, location_ids=[LOCATION_ID],
+            recurrence_frequency="daily", recurrence_interval=2, effective_start=date(2026, 3, 2),
+            effective_end=date(2026, 3, 20),
+            time_windows=[TimeWindow(start=dt.time(9, 0), end=dt.time(12, 0))],
+            # Mar 6 is on the every-other-day pattern from Mar 2.
+            date_overrides=[DateOverride(date=date(2026, 3, 6), is_closed=True)],
+        )
+        with patch(f"{MODULE}.date") as mock_date, patch(f"{MODULE}.EventEffect") as mock_ee:
+            mock_date.today.return_value = date(2026, 3, 2)
+            mock_date.side_effect = lambda *a, **kw: date(*a, **kw)
+            _build_rule_events(rule)
+        series = [c.kwargs for c in mock_ee.call_args_list]
+        assert [(k["starts_at"].date(), k["recurrence_ends_at"].date()) for k in series] == [
+            (date(2026, 3, 2), date(2026, 3, 4)), (date(2026, 3, 8), date(2026, 3, 20)),
+        ]
 
 # ── build_recurring_block_sync_effects: daily + segment splitting ─────
 

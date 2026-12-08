@@ -67,7 +67,8 @@ def _is_visit_limit(value: Any) -> bool:
         return value.is_integer() and value >= 1
     if isinstance(value, str):
         text = value.strip()
-        return text.isdigit() and int(text) >= 1
+        # Plain 0-9 only: isdigit() also passes "²", which int() rejects.
+        return text.isascii() and text.isdecimal() and len(text) <= 9 and int(text) >= 1
     return False
 
 

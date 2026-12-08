@@ -56,7 +56,7 @@ class TestCheckRound:
         with patch(f"{MODULE}.active_facility_name", return_value="Apple Valley Care"):
             assert check_round({"facility_id": FACILITY_ID, "max_visits": limit}, rounds_on=True) is None
 
-    @pytest.mark.parametrize("limit", [0, -2, "0", "ten", "4.5", 4.5, True, [4]])
+    @pytest.mark.parametrize("limit", [0, -2, "0", "ten", "4.5", 4.5, True, [4], "\u00b2", "9" * 5000])
     def test_a_visit_limit_that_is_not_a_whole_number_of_1_or_more_is_refused(self, limit):
         with patch(f"{MODULE}.active_facility_name", return_value="Apple Valley Care"):
             assert check_round({"facility_id": FACILITY_ID, "max_visits": limit}, rounds_on=True) == (

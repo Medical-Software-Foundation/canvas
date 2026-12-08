@@ -273,25 +273,32 @@ def _build_rule_events(rule: ProviderAvailabilityRule, round_locations: list[str
             if anchor > range_end:
                 continue
 
+            # An override replaces that day's hours, so the series skips its date,
+            # as the weekly path does. A closed override then draws nothing that day.
+            daily_overrides = [o for o in applied_overrides(rule) if anchor <= o.date <= range_end]
+            segments = _compute_recurring_segments(
+                anchor, range_end, [o.date for o in daily_overrides], step_days=interval,
+            )
             for window in rule.time_windows:
-                starts_at = to_utc(localize_naive(datetime.combine(anchor, window.start), tz))
-                ends_at = to_utc(localize_naive(datetime.combine(anchor, window.end), tz))
-                recurrence_ends = to_utc(localize_naive(datetime.combine(range_end, window.end), tz))
-                event = EventEffect(
-                    calendar_id=calendar_id,
-                    title=title,
-                    starts_at=starts_at,
-                    ends_at=ends_at,
-                    recurrence_frequency=EventRecurrence.Daily,
-                    recurrence_interval=interval,
-                    recurrence_ends_at=recurrence_ends,
-                    allowed_note_types=note_types,
-                ).create()
-                effects.append(event)
-                event_count += 1
+                for seg_start, seg_end in segments:
+                    starts_at = to_utc(localize_naive(datetime.combine(seg_start, window.start), tz))
+                    ends_at = to_utc(localize_naive(datetime.combine(seg_start, window.end), tz))
+                    recurrence_ends = to_utc(localize_naive(datetime.combine(seg_end, window.end), tz))
+                    event = EventEffect(
+                        calendar_id=calendar_id,
+                        title=title,
+                        starts_at=starts_at,
+                        ends_at=ends_at,
+                        recurrence_frequency=EventRecurrence.Daily,
+                        recurrence_interval=interval,
+                        recurrence_ends_at=recurrence_ends,
+                        allowed_note_types=note_types,
+                    ).create()
+                    effects.append(event)
+                    event_count += 1
 
-            # Daily mode: still honor explicit date_overrides by emitting one-off events.
-            for ovr in applied_overrides(rule):
+            # The override's own hours, as one-off events.
+            for ovr in daily_overrides:
                 if ovr.is_closed or not ovr.time_windows:
                     continue
                 for ovr_window in ovr.time_windows:

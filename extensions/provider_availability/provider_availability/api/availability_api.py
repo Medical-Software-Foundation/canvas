@@ -522,6 +522,10 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         except Exception:
             log.exception("list_providers failed")
             providers = []
+        # The pickers offer only providers this viewer can edit, as on the first page load.
+        access = _access(self.request, self.secrets)
+        for p in providers:
+            p["can_edit"] = access.can_edit(str(p["id"]))
         return [JSONResponse({"providers": providers, "count": len(providers)})]
 
     @api.get("/locations")

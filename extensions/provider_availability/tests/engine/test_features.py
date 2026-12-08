@@ -120,7 +120,8 @@ def one_provider():
          patch(f"{MOD}.admin_calendar_ids_by_provider", return_value={P1: ["cal1"]}) as calendars, \
          patch(f"{MOD}.get_provider_displays", return_value={P1: {"name": "Pat One"}}), \
          patch(f"{MOD}.to_provider_naive", side_effect=lambda d, pid: d.replace(tzinfo=None)), \
-         patch(f"{MOD}.provider_tz", return_value=dt.UTC):
+         patch(f"{MOD}.provider_tz", return_value=dt.UTC), \
+         patch(f"{MOD}.get_schedulable_provider_ids", return_value={P1}):
         yield calendars
 
 
@@ -268,6 +269,23 @@ class TestApply:
              patch(f"{MOD}.build_provider_hold_refresh_effects", return_value=["h"]) as mock_refresh:
             assert features.apply_feature_change("holds", True) == ["h"]
         assert mock_refresh.mock_calls == [call(P1, [hold])]
+
+    def test_holds_back_on_skip_providers_who_are_not_schedulable(self, one_provider):
+        settings.set_feature("holds", False)
+        gone = RecurringBlock(provider_id="z" * 32, hold_type="same_day")
+        with patch(f"{MOD}.get_all_recurring_blocks", return_value=[gone]), \
+             patch(f"{MOD}.build_provider_hold_refresh_effects", return_value=["h"]) as mock_refresh:
+            assert features.apply_feature_change("holds", True) == []
+        assert mock_refresh.mock_calls == []
+
+    def test_lead_time_back_on_draws_only_schedulable_providers(self, one_provider):
+        settings.set_feature("lead_time", False)
+        rules = [ProviderAvailabilityRule(provider_id=P1), ProviderAvailabilityRule(provider_id="z" * 32)]
+        with patch(f"{MOD}.get_all_rules", return_value=rules), \
+             patch(f"{MOD}.get_rules_for_provider", return_value=[rules[0]]), \
+             patch(f"{MOD}.build_provider_lead_time_effects", return_value=["lt"]) as mock_lt:
+            assert features.apply_feature_change("lead_time", True) == ["lt"]
+        assert mock_lt.mock_calls == [call(P1, [rules[0]])]
 
     def test_stop_overrides_resyncs_providers_with_overrides(self):
         rule = ProviderAvailabilityRule(provider_id=P1, date_overrides=[DateOverride(date=dt.date(2026, 11, 26), is_closed=True)])

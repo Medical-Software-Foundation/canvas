@@ -275,6 +275,17 @@ class TestListProviders:
         assert len(body["providers"]) == 2
         assert mock_providers.mock_calls == [call()]
 
+    @patch(
+        f"{MODULE}.get_active_providers",
+        return_value=[{"id": "p1", "name": "Dr. A"}, {"id": "p2", "name": "Dr. B"}],
+    )
+    def test_each_provider_says_whether_the_viewer_can_edit_it(self, mock_providers):
+        access = MagicMock()
+        access.can_edit.side_effect = lambda pid: pid == "p1"
+        with patch(f"{MODULE}._access", return_value=access):
+            body, _ = _parse(_make_handler().list_providers()[0])
+        assert [(p["id"], p["can_edit"]) for p in body["providers"]] == [("p1", True), ("p2", False)]
+
     @patch(f"{MODULE}.get_active_providers", side_effect=Exception("connection error"))
     def test_exception_returns_empty(self, mock_providers):
         handler = _make_handler()
