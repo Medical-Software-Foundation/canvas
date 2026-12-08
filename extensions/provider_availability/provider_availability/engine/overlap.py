@@ -35,7 +35,9 @@ def _fmt_date(d: date) -> str:
 def _rule_name(rule: ProviderAvailabilityRule) -> str:
     """How a conflict message names the saved rule it clashes with."""
     if rule.is_round:
-        return f"the facility round at {rule.facility_name}" if rule.facility_name else "a facility round"
+        name = f"the facility round at {rule.facility_name}" if rule.facility_name else "a facility round"
+        # Removed rounds still block: turning Facility rounds back on redraws them.
+        return name if rounds_drawn() else f"{name}, hidden while Facility rounds are off in Settings,"
     return f"availability \u201c{rule.reason}\u201d" if rule.reason else "existing availability"
 
 
@@ -146,15 +148,10 @@ def check_rule_overlap(
     """
     if existing_rules is None:
         existing_rules = get_rules_for_provider(rule.provider_id)
-    # Rounds taken off calendars by the switch can't be booked, so they block nothing.
-    skip_rounds = not rounds_drawn()
-
     for existing in existing_rules:
         if existing.id == exclude_rule_id:
             continue
         if not existing.is_active:
-            continue
-        if skip_rounds and existing.is_round:
             continue
 
         # 0. One-day overrides on either rule, against the other rule's hours that day.
@@ -261,11 +258,8 @@ def check_override_overlap(
     if existing_rules is None:
         existing_rules = get_rules_for_provider(rule.provider_id)
     only_this = ProviderAvailabilityRule(id=rule.id, provider_id=rule.provider_id, date_overrides=[override])
-    skip_rounds = not rounds_drawn()
     for other in existing_rules:
         if other.id == rule.id or not other.is_active:
-            continue
-        if skip_rounds and other.is_round:
             continue
         msg = _override_conflict(only_this, other, other)
         if msg:

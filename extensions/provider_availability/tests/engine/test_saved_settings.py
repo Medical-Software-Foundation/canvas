@@ -110,6 +110,25 @@ class TestSavesBuildOnTheTable:
             settings.save_group("north", [], [])
         assert saved_settings.rows == before
 
+    def test_the_cache_is_written_while_the_row_is_locked(self, saved_settings):
+        from contextlib import contextmanager
+
+        events: list[str] = []
+
+        @contextmanager
+        def locked():
+            events.append("lock")
+            yield
+            events.append("unlock")
+
+        cache = FakeCache()
+        real_set = cache.set
+        cache.set = lambda key, value, timeout_seconds=None: (events.append("cache"), real_set(key, value, timeout_seconds))
+        with patch("provider_availability.engine.storage._atomic", side_effect=locked):
+            storage.update_setting(cache, ACCESS_KEY, lambda v: {**v, "default_access": "none"}, {})
+        assert events == ["lock", "cache", "unlock"]
+        assert saved_settings.rows[ACCESS_KEY] == {"default_access": "none"}
+
     def test_features_build_on_the_table(self, settings_cache, saved_settings):
         settings.set_feature("holds", False, keep_existing_overrides=False)
         settings_cache.data[FEATURES_KEY] = {}

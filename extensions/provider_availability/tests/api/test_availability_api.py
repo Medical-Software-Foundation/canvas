@@ -889,6 +889,50 @@ class TestCreateOrUpdateRule:
         assert mock_save.mock_calls == []
 
     @patch(f"{MODULE}._check_write_access", return_value=None)
+    @patch(f"{MODULE}.sync_provider_availability", return_value=[])
+    @patch(f"{MODULE}.get_all_recurring_blocks", return_value=[])
+    @patch(f"{MODULE}.save_rule")
+    @patch(f"{MODULE}.check_rule_overlap", return_value=None)
+    @patch(f"{MODULE}.check_override_overlap", return_value=None)
+    @patch(f"{MODULE}.resolve_provider_id", return_value=PROVIDER_ID)
+    def test_a_new_daily_rule_saves_its_overrides(
+        self, mock_resolve, mock_ovr_overlap, mock_overlap, mock_save, mock_rb, mock_sync, mock_access
+    ):
+        # Daily rules have no weekly schedule, so the weekday check doesn't apply.
+        body = {
+            "provider_id": PROVIDER_ID,
+            "effective_start": "2026-01-05",
+            "recurrence_frequency": "daily",
+            "time_windows": [{"start": "09:00", "end": "17:00"}],
+            "weekly_schedule": {},
+            "date_overrides": [{"date": "2026-12-14", "is_closed": False,
+                                "time_windows": [{"start": "09:00", "end": "12:00"}]}],
+        }
+        with patch(f"{MODULE}.build_recurring_blocks_resync_effects", return_value=[]), \
+             patch(f"{MODULE}.get_rules_for_provider", return_value=[]), \
+             patch(f"{MODULE}.build_provider_lead_time_effects", return_value=[]):
+            data, code = _parse(_make_handler(json_body=body).create_or_update_rule()[-1])
+        assert code == HTTPStatus.CREATED, data
+        assert [o.date.isoformat() for o in mock_save.call_args[0][0].date_overrides] == ["2026-12-14"]
+
+    @patch(f"{MODULE}._check_write_access", return_value=None)
+    @patch(f"{MODULE}.save_rule")
+    @patch(f"{MODULE}.resolve_provider_id", return_value=PROVIDER_ID)
+    def test_a_new_rule_with_overrides_is_refused_while_overrides_are_off(self, mock_resolve, mock_save, mock_access):
+        body = {
+            "provider_id": PROVIDER_ID,
+            "effective_start": "2026-01-05",
+            "weekly_schedule": {"monday": [{"start": "09:00", "end": "12:00"}]},
+            "date_overrides": [{"date": "2026-12-28", "is_closed": False,
+                                "time_windows": [{"start": "09:00", "end": "10:00"}]}],
+        }
+        with patch(f"{MODULE}.is_feature_on", side_effect=lambda f: f != "overrides"):
+            data, code = _parse(_make_handler(json_body=body).create_or_update_rule()[0])
+        assert code == HTTPStatus.BAD_REQUEST
+        assert data["error"] == "Date overrides are turned off in Settings."
+        assert mock_save.mock_calls == []
+
+    @patch(f"{MODULE}._check_write_access", return_value=None)
     def test_missing_provider_returns_error(self, mock_access):
         handler = _make_handler(json_body={})
         result = handler.create_or_update_rule()
@@ -1319,6 +1363,41 @@ class TestOverrideEndpoints:
         result = handler.add_override()
         _, code = _parse(result[0])
         assert code == HTTPStatus.BAD_REQUEST
+
+    @patch(f"{MODULE}._check_write_access", return_value=None)
+    @patch(f"{MODULE}.get_rule_by_id")
+    def test_an_empty_end_time_is_a_bad_request(self, mock_get, mock_access):
+        mock_get.return_value = self._make_rule_with_overrides()
+        handler = _make_handler(
+            path_params={"provider_id": PROVIDER_ID, "rule_id": "rule-1"},
+            json_body={"date": "2026-04-09", "time_windows": [{"start": "09:00", "end": ""}]},
+        )
+        data, code = _parse(handler.add_override()[0])
+        assert code == HTTPStatus.BAD_REQUEST
+        assert data["error"] == "Invalid time window"
+
+    @patch(f"{MODULE}.check_override_overlap", new=lambda *a, **k: None)
+    @patch(f"{MODULE}._check_write_access", return_value=None)
+    @patch(f"{MODULE}.sync_provider_availability", return_value=[])
+    @patch(f"{MODULE}.get_rules_for_provider", return_value=[])
+    @patch(f"{MODULE}.get_all_recurring_blocks", return_value=[])
+    @patch(f"{MODULE}.save_rule")
+    @patch(f"{MODULE}.get_rule_by_id")
+    def test_a_daily_rule_takes_an_override_on_any_weekday(
+        self, mock_get, mock_save, mock_get_rb, mock_get_rules, mock_sync, mock_access
+    ):
+        rule = ProviderAvailabilityRule(
+            id="rule-1", provider_id=PROVIDER_ID, recurrence_frequency="daily",
+            time_windows=[TimeWindow(start=dt.time(9, 0), end=dt.time(17, 0))], is_active=True,
+        )
+        mock_get.return_value = rule
+        handler = _make_handler(
+            path_params={"provider_id": PROVIDER_ID, "rule_id": "rule-1"},
+            json_body={"date": "2026-12-14", "time_windows": [{"start": "09:00", "end": "12:00"}]},
+        )
+        data, code = _parse(handler.add_override()[-1])
+        assert code == HTTPStatus.OK, data
+        assert [o.date for o in rule.date_overrides] == [date(2026, 12, 14)]
 
     @patch(f"{MODULE}._check_write_access", return_value=None)
     @patch(f"{MODULE}.get_rule_by_id")

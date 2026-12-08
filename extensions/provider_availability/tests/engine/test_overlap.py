@@ -282,7 +282,7 @@ class TestEveryWeekdayIsChecked:
             "9:00 AM \u2013 5:00 PM conflicts with 9:00 AM \u2013 5:00 PM."
         )
 
-    def test_rounds_removed_by_the_switch_block_nothing(self):
+    def test_rounds_removed_by_the_switch_still_block_and_say_hidden(self):
         from provider_availability.engine import settings
         from provider_availability.engine.overlap import check_override_overlap
         from provider_availability.engine.models import DateOverride
@@ -291,10 +291,13 @@ class TestEveryWeekdayIsChecked:
         settings.set_feature("facility_rounds", False, keep_existing_overrides=False)
         saved = self._rule("saved", ["monday"], (9, 0), (17, 0), facility_id="fac-1", facility_name="Apple Valley Care")
         new = self._rule("new", ["monday"], (9, 0), (17, 0))
-        assert check_rule_overlap(new, existing_rules=[saved]) is None
+        assert check_rule_overlap(new, existing_rules=[saved]) == (
+            "Overlaps the facility round at Apple Valley Care, hidden while Facility rounds are off in Settings, "
+            "on Mon: 9:00 AM \u2013 5:00 PM conflicts with 9:00 AM \u2013 5:00 PM."
+        )
         # 2026-11-16 is a Monday.
         ovr = DateOverride(date=date(2026, 11, 16), time_windows=[TimeWindow(start=time(9, 0), end=time(12, 0))])
-        assert check_override_overlap(new, ovr, existing_rules=[saved]) is None
+        assert "hidden while Facility rounds are off" in check_override_overlap(new, ovr, existing_rules=[saved])
 
     def test_kept_rounds_still_block(self):
         from provider_availability.engine import settings

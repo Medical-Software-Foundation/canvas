@@ -306,7 +306,8 @@ def _override_error(rule: ProviderAvailabilityRule, override: DateOverride) -> s
         if w.start >= w.end:
             return "Invalid time window: start must be before end"
     weekday_name = _DAY_NAMES[override.date.weekday()]
-    if weekday_name not in rule.weekly_schedule:
+    # Daily rules keep their hours in time_windows and have no weekly schedule.
+    if rule.recurrence_frequency != "daily" and weekday_name not in rule.weekly_schedule:
         return f"No hours scheduled on {weekday_name.title()}s — override not applicable"
     return check_override_overlap(rule, override)
 
@@ -833,6 +834,10 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         body["updated_at"] = datetime.now(UTC).isoformat()
         if not is_feature_on("overrides"):
             # Overrides are off: a save can't add or change them, only keep what was there.
+            if not body.get("id") and body.get("date_overrides"):
+                return [JSONResponse(
+                    {"error": "Date overrides are turned off in Settings."}, status_code=HTTPStatus.BAD_REQUEST
+                )]
             prior = get_rule_by_id(provider_id, str(body.get("id", ""))) if body.get("id") else None
             body["date_overrides"] = [o.to_dict() for o in prior.date_overrides] if prior else []
 
@@ -1124,7 +1129,10 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
                 {"error": "At least one time window is required"},
                 status_code=HTTPStatus.BAD_REQUEST,
             )]
-        override = DateOverride.from_dict(body)
+        try:
+            override = DateOverride.from_dict(body)
+        except (KeyError, TypeError, ValueError):
+            return [JSONResponse({"error": "Invalid time window"}, status_code=HTTPStatus.BAD_REQUEST)]
         override_err = _override_error(rule, override)
         if override_err:
             return [JSONResponse({"error": override_err}, status_code=HTTPStatus.BAD_REQUEST)]

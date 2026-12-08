@@ -102,16 +102,16 @@ def update_setting(cache: Any, key: str, change: Callable[[Any], Any], unsaved: 
     ``change`` gets the saved value (or ``unsaved``) and returns the new one; raising
     leaves the setting as it was. The row lock makes a second save wait for the
     first and then build on its result, so two admins saving at once can't drop each
-    other's change. A missing row is created first, so there is always one to lock.
+    other's change. A missing row is created and locked in the same step. The cache is
+    written while the lock is held, so cache writes land in the same order as the saves.
     """
     with _atomic():
         cached = cache.get(key)
         seed = cached if cached is not None and cached != _NEVER_SAVED else unsaved
-        _saved_settings().get_or_create(key=key, defaults={"value": seed})
-        row = _saved_settings().select_for_update().get(key=key)
+        row, _ = _saved_settings().select_for_update().get_or_create(key=key, defaults={"value": seed})
         value = change(row.value)
         _saved_settings().update_or_create(key=key, defaults={"value": value})
-    cache.set(key, value, timeout_seconds=CACHE_TTL_SECONDS)
+        cache.set(key, value, timeout_seconds=CACHE_TTL_SECONDS)
     return value
 
 

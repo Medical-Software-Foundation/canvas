@@ -52,7 +52,7 @@ A practice that restricted the plugin with the `allowed-staff-keys` secret start
 
 | Feature | Choices when turned off |
 |---------|-------------------------|
-| Facility rounds | Keep saved rounds bookable (no new ones), or remove them from calendars. The rounds stay saved, so turning the switch back on draws them again |
+| Facility rounds | Keep saved rounds bookable (no new ones), or remove them from calendars. The rounds stay saved, so turning the switch back on draws them again; removed rounds still keep new hours from overlapping them |
 | Facility blocks | Saved facility blocks stay on calendars and can still be edited or deleted; no new ones |
 | Appointment buffers | Keep each buffer until its appointment ends, or remove them now |
 | Lead time | Keep blocks until they expire (within a day), or remove them now |

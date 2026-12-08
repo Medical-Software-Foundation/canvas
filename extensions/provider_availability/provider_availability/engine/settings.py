@@ -144,7 +144,9 @@ def _whole_number(raw: Any) -> int | None:
     if isinstance(raw, str):
         text = raw.strip()
         digits = text[1:] if text.startswith("-") else text
-        return int(text) if digits.isdigit() else None
+        # Plain 0-9 only: isdigit() also passes "²", which int() rejects. Long strings are refused before int().
+        plain = digits.isascii() and digits.isdecimal() and len(digits) <= 18
+        return int(text) if plain else None
     return None
 
 

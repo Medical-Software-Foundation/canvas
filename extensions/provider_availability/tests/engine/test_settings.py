@@ -41,11 +41,17 @@ class TestRuleDefaults:
         assert settings.get_rule_defaults() == saved
         assert settings_cache.data[RULE_DEFAULTS_KEY] == saved
 
-    @pytest.mark.parametrize("value", [-1, 10081, "ten", None, True, False, 2.7, "2.5", "3abc"])
+    @pytest.mark.parametrize("value", [-1, 10081, "ten", None, True, False, 2.7, "2.5", "3abc", "\u00b2", "9" * 5000])
     def test_bad_values_are_rejected(self, settings_cache, value):
         with pytest.raises(ValueError):
             settings.set_rule_defaults({"buffer_pre": value, "buffer_post": 0, "min_lead_hours": 0})
         assert RULE_DEFAULTS_KEY not in settings_cache.data
+
+
+@pytest.mark.parametrize("value", ["\u00b2", "9" * 5000])
+def test_odd_digits_get_the_whole_number_message(settings_cache, value):
+    with pytest.raises(ValueError, match="^buffer_pre must be a whole number$"):
+        settings.set_rule_defaults({"buffer_pre": value})
 
 
 @pytest.mark.parametrize("value, expected", [(15, 15), (15.0, 15), ("15", 15), (" 30 ", 30), (0, 0)])
