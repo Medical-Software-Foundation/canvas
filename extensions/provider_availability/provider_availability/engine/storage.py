@@ -9,9 +9,10 @@ the value back.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from canvas_sdk.caching.plugins import get_cache
+from django.db.transaction import atomic
 
 from provider_availability.engine.models import AdminBlock, ProviderAvailabilityRule, RecurringBlock
 from provider_availability.models import SavedSetting
@@ -59,8 +60,11 @@ def _saved_settings() -> Any:
 
 
 # Cached in place of a setting nobody has saved, so the table is asked once, not on
-# every read. A real setting is never this dict.
+# every read. A real setting is never this dict. It lasts 5 minutes and is never
+# renewed: if it lands just after a first save (a read that missed the table racing
+# the save), the saved value comes back from the table within 5 minutes.
 _NEVER_SAVED = {"pa_never_saved": True}
+NEVER_SAVED_TTL_SECONDS = 5 * 60
 
 
 def load_setting(cache: Any, key: str, unsaved: Any = None) -> Any:
@@ -76,7 +80,7 @@ def load_setting(cache: Any, key: str, unsaved: Any = None) -> Any:
         return value
     row = _saved_settings().filter(key=key).first()
     if row is None:
-        cache.set(key, _NEVER_SAVED, timeout_seconds=CACHE_TTL_SECONDS)
+        cache.set(key, _NEVER_SAVED, timeout_seconds=NEVER_SAVED_TTL_SECONDS)
         return unsaved
     cache.set(key, row.value, timeout_seconds=CACHE_TTL_SECONDS)
     return row.value
@@ -86,6 +90,29 @@ def save_setting(cache: Any, key: str, value: Any) -> None:
     """Save a setting to the table and the cache."""
     _saved_settings().update_or_create(key=key, defaults={"value": value})
     cache.set(key, value, timeout_seconds=CACHE_TTL_SECONDS)
+
+
+def _atomic() -> Any:
+    return atomic()
+
+
+def update_setting(cache: Any, key: str, change: Callable[[Any], Any], unsaved: Any) -> Any:
+    """Change one setting with its table row locked, and return the new value.
+
+    ``change`` gets the saved value (or ``unsaved``) and returns the new one; raising
+    leaves the setting as it was. The row lock makes a second save wait for the
+    first and then build on its result, so two admins saving at once can't drop each
+    other's change. A missing row is created first, so there is always one to lock.
+    """
+    with _atomic():
+        cached = cache.get(key)
+        seed = cached if cached is not None and cached != _NEVER_SAVED else unsaved
+        _saved_settings().get_or_create(key=key, defaults={"value": seed})
+        row = _saved_settings().select_for_update().get(key=key)
+        value = change(row.value)
+        _saved_settings().update_or_create(key=key, defaults={"value": value})
+    cache.set(key, value, timeout_seconds=CACHE_TTL_SECONDS)
+    return value
 
 
 def copy_settings_to_table() -> int:
@@ -619,9 +646,9 @@ def refresh_all_ttls() -> int:
         if current_recurring_index:
             cache.set(RECURRING_BLOCK_INDEX_KEY, current_recurring_index, timeout_seconds=CACHE_TTL_SECONDS)
 
-    # Refresh practice timezone
+    # Refresh practice timezone (the never-saved marker is left to expire)
     tz_val = cache.get(PRACTICE_TZ_KEY)
-    if tz_val is not None:
+    if tz_val is not None and tz_val != _NEVER_SAVED:
         cache.set(PRACTICE_TZ_KEY, tz_val, timeout_seconds=CACHE_TTL_SECONDS)
 
     # Refresh schedulable roles, the bookable set the background job last
@@ -633,7 +660,7 @@ def refresh_all_ttls() -> int:
         FEATURES_KEY, RULE_DEFAULTS_KEY, ACCESS_KEY, PROVIDER_FACILITIES_KEY, PROVIDER_FACILITIES_INDEX_KEY,
     ):
         val = cache.get(key)
-        if val is not None:
+        if val is not None and val != _NEVER_SAVED:
             cache.set(key, val, timeout_seconds=CACHE_TTL_SECONDS)
 
     # Each provider's saved facilities are refreshed by the background job

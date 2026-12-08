@@ -1,6 +1,7 @@
 """Shared fixtures for provider-availability tests."""
 
 import datetime as dt
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from datetime import UTC, date, datetime, timedelta
@@ -187,6 +188,7 @@ class FakeSavedSettings:
     def __init__(self):
         self.rows = {}
         self.queries = 0
+        self.locks = 0
 
     def filter(self, key=None, key__in=None):
         self.queries += 1
@@ -197,12 +199,26 @@ class FakeSavedSettings:
         self.rows[key] = defaults["value"]
         return SimpleNamespace(key=key, value=defaults["value"]), True
 
+    def get_or_create(self, key, defaults):
+        created = key not in self.rows
+        if created:
+            self.rows[key] = defaults["value"]
+        return SimpleNamespace(key=key, value=self.rows[key]), created
+
+    def select_for_update(self):
+        self.locks += 1
+        return self
+
+    def get(self, key):
+        return SimpleNamespace(key=key, value=self.rows[key])
+
 
 @pytest.fixture(autouse=True)
 def saved_settings():
-    """The SavedSetting table starts empty."""
+    """The SavedSetting table starts empty. Saves run in a stand-in transaction."""
     table = FakeSavedSettings()
-    with patch("provider_availability.engine.storage._saved_settings", return_value=table):
+    with patch("provider_availability.engine.storage._saved_settings", return_value=table), \
+         patch("provider_availability.engine.storage._atomic", return_value=nullcontext()):
         yield table
 
 

@@ -82,8 +82,13 @@ def list_expired(provider_ids: list[str], today: date | None = None) -> list[dic
         if rule.effective_end and rule.effective_end < cutoff:
             daily = rule.time_windows if rule.recurrence_frequency == "daily" else None
             items.append({
-                "key": f"rule:{rule.id}", "provider_id": rule.provider_id, "kind": "available",
-                "when": _weekly(rule.weekly_schedule, daily), "reason": rule.reason, "ended": rule.effective_end.isoformat(),
+                "key": f"rule:{rule.id}", "provider_id": rule.provider_id,
+                "kind": "round" if rule.is_round else "available",
+                "when": _weekly(rule.weekly_schedule, daily),
+                # A round's reason column shows its facility, as the availability list does.
+                "reason": (rule.facility_name or rule.reason) if rule.is_round else rule.reason,
+                "facility_id": rule.facility_id,
+                "ended": rule.effective_end.isoformat(),
             })
             continue
         for o in rule.date_overrides:
@@ -98,8 +103,12 @@ def list_expired(provider_ids: list[str], today: date | None = None) -> list[dic
         if block.provider_id in wanted and block.end.date() < cutoff:
             span = "all day" if block.all_day else f"{_clock(block.start)} – {_clock(block.end)}"
             items.append({
-                "key": f"block:{block.id}", "provider_id": block.provider_id, "kind": "blocked",
-                "when": f"{_short_date(block.start.date())} {span}", "reason": block.reason, "ended": block.end.date().isoformat(),
+                "key": f"block:{block.id}", "provider_id": block.provider_id,
+                "kind": "fblock" if block.facility_id else "blocked",
+                "when": f"{_short_date(block.start.date())} {span}",
+                "reason": block.facility_name if block.facility_id else block.reason,
+                "facility_id": block.facility_id,
+                "ended": block.end.date().isoformat(),
             })
 
     for rb in get_all_recurring_blocks():
@@ -107,8 +116,11 @@ def list_expired(provider_ids: list[str], today: date | None = None) -> list[dic
             daily = rb.time_windows if rb.recurrence_frequency == "daily" else None
             items.append({
                 "key": f"recurring:{rb.id}", "provider_id": rb.provider_id,
-                "kind": "hold" if rb.hold_type != "none" else "blocked",
-                "when": _weekly(rb.weekly_schedule, daily), "reason": rb.reason, "ended": rb.effective_end.isoformat(),
+                "kind": "hold" if rb.hold_type != "none" else ("fblock" if rb.facility_id else "blocked"),
+                "when": _weekly(rb.weekly_schedule, daily),
+                "reason": rb.facility_name if rb.facility_id and rb.hold_type == "none" else rb.reason,
+                "facility_id": rb.facility_id,
+                "ended": rb.effective_end.isoformat(),
             })
 
     items.sort(key=lambda i: (i["provider_id"], i["ended"]))

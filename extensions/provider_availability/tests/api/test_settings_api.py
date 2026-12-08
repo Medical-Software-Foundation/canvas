@@ -131,6 +131,13 @@ class TestAccess:
         assert code == HTTPStatus.OK
         assert data["access"]["admin_staff_ids"] == [PROV1]
 
+    def test_a_bad_default_access_saves_nothing(self):
+        body = {"admin_role_codes": [], "admin_staff_ids": [PROV1], "default_access": "edit"}
+        data, code = _parse(_handler(json_body=body).put_access()[0])
+        assert code == HTTPStatus.BAD_REQUEST
+        assert data["error"] == "Default access must be one of: full, view, none"
+        assert settings.get_access_config()["admins_saved"] is False
+
     def test_a_role_alone_is_fine(self):
         data, code = _parse(_handler(json_body={"admin_role_codes": [ROLE], "admin_staff_ids": []}).put_access()[0])
         assert code == HTTPStatus.OK

@@ -10,7 +10,7 @@ from provider_availability.engine.models import (
     TimeWindow,
     date_in_pattern,
 )
-from provider_availability.engine.settings import applied_overrides
+from provider_availability.engine.settings import applied_overrides, rounds_drawn
 from provider_availability.engine.storage import get_rules_for_provider
 
 
@@ -146,11 +146,15 @@ def check_rule_overlap(
     """
     if existing_rules is None:
         existing_rules = get_rules_for_provider(rule.provider_id)
+    # Rounds taken off calendars by the switch can't be booked, so they block nothing.
+    skip_rounds = not rounds_drawn()
 
     for existing in existing_rules:
         if existing.id == exclude_rule_id:
             continue
         if not existing.is_active:
+            continue
+        if skip_rounds and existing.is_round:
             continue
 
         # 0. One-day overrides on either rule, against the other rule's hours that day.
@@ -257,8 +261,11 @@ def check_override_overlap(
     if existing_rules is None:
         existing_rules = get_rules_for_provider(rule.provider_id)
     only_this = ProviderAvailabilityRule(id=rule.id, provider_id=rule.provider_id, date_overrides=[override])
+    skip_rounds = not rounds_drawn()
     for other in existing_rules:
         if other.id == rule.id or not other.is_active:
+            continue
+        if skip_rounds and other.is_round:
             continue
         msg = _override_conflict(only_this, other, other)
         if msg:

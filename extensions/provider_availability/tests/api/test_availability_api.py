@@ -841,6 +841,53 @@ class TestCreateOrUpdateRule:
         assert mock_sync.mock_calls == [call(PROVIDER_ID)]
         assert mock_resolve.mock_calls == [call(PROVIDER_ID, "")]
 
+    @patch(f"{MODULE}.get_rules_for_provider", new=lambda _pid: [])
+    @patch(f"{MODULE}._check_write_access", return_value=None)
+    @patch(f"{MODULE}.sync_provider_availability", return_value=[])
+    @patch(f"{MODULE}.save_rule")
+    @patch(f"{MODULE}.check_rule_overlap", return_value=None)
+    @patch(f"{MODULE}.check_override_overlap", return_value=None)
+    @patch(f"{MODULE}.resolve_provider_id", return_value=PROVIDER_ID)
+    def test_a_new_rule_saves_its_overrides_in_the_same_request(
+        self, mock_resolve, mock_ovr_overlap, mock_overlap, mock_save, mock_sync, mock_access
+    ):
+        lunch = RecurringBlock(provider_id=PROVIDER_ID, reason="Lunch", is_active=True)
+        body = {
+            "provider_id": PROVIDER_ID,
+            "effective_start": "2026-01-05",
+            "weekly_schedule": {"monday": [{"start": "09:00", "end": "12:00"}]},
+            "date_overrides": [{"date": "2026-12-28", "is_closed": False,
+                                "time_windows": [{"start": "09:00", "end": "10:00"}], "reason": "Holiday"}],
+        }
+        with patch(f"{MODULE}.get_all_recurring_blocks", return_value=[lunch]), \
+             patch(f"{MODULE}.build_recurring_blocks_resync_effects", return_value=["rb"]) as mock_rb:
+            result = _make_handler(json_body=body).create_or_update_rule()
+        data, code = _parse(result[-1])
+        assert code == HTTPStatus.CREATED
+        saved = mock_save.call_args[0][0]
+        assert [o.date.isoformat() for o in saved.date_overrides] == ["2026-12-28"]
+        # Recurring blocks skip override dates, so they are redrawn with the new rule.
+        assert mock_rb.mock_calls == [call([lunch])]
+        assert "rb" in result
+
+    @patch(f"{MODULE}._check_write_access", return_value=None)
+    @patch(f"{MODULE}.save_rule")
+    @patch(f"{MODULE}.check_rule_overlap", return_value=None)
+    @patch(f"{MODULE}.resolve_provider_id", return_value=PROVIDER_ID)
+    def test_a_new_rule_with_a_bad_override_is_not_saved(self, mock_resolve, mock_overlap, mock_save, mock_access):
+        body = {
+            "provider_id": PROVIDER_ID,
+            "effective_start": "2026-01-05",
+            "weekly_schedule": {"monday": [{"start": "09:00", "end": "12:00"}]},
+            # Dec 29, 2026 is a Tuesday, when this rule has no hours.
+            "date_overrides": [{"date": "2026-12-29", "is_closed": False,
+                                "time_windows": [{"start": "09:00", "end": "10:00"}]}],
+        }
+        data, code = _parse(_make_handler(json_body=body).create_or_update_rule()[0])
+        assert code == HTTPStatus.BAD_REQUEST
+        assert data["error"] == "Override 2026-12-29: No hours scheduled on Tuesdays — override not applicable"
+        assert mock_save.mock_calls == []
+
     @patch(f"{MODULE}._check_write_access", return_value=None)
     def test_missing_provider_returns_error(self, mock_access):
         handler = _make_handler(json_body={})

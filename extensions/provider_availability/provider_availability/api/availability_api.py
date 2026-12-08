@@ -61,6 +61,7 @@ from provider_availability.engine.access import (
 )
 from provider_availability.engine.features import CHOICES, affected_items, apply_feature_change
 from provider_availability.engine.settings import (
+    ACCESS_LEVELS,
     delete_group,
     get_access_config,
     get_features,
@@ -292,6 +293,22 @@ def _check_view_access(
         {"error": "Access denied. You don't have access to view availability for this provider."},
         status_code=HTTPStatus.FORBIDDEN,
     )]
+
+
+_DAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def _override_error(rule: ProviderAvailabilityRule, override: DateOverride) -> str | None:
+    """Why this date override can't be saved on this rule, or None. Shared by every route that adds one."""
+    if not override.is_closed and not override.time_windows:
+        return "At least one time window is required"
+    for w in override.time_windows:
+        if w.start >= w.end:
+            return "Invalid time window: start must be before end"
+    weekday_name = _DAY_NAMES[override.date.weekday()]
+    if weekday_name not in rule.weekly_schedule:
+        return f"No hours scheduled on {weekday_name.title()}s — override not applicable"
+    return check_override_overlap(rule, override)
 
 
 def _admin_warnings(config: dict[str, Any], active_ids: set[str], role_names: dict[str, str]) -> list[str]:
@@ -864,9 +881,25 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
                 )
             ]
 
+        if not body.get("id"):
+            # A new rule can carry its date overrides, so the editor saves both in one
+            # request. They get the same checks as an override added later.
+            for override in rule.date_overrides:
+                override_err = _override_error(rule, override)
+                if override_err:
+                    return [JSONResponse(
+                        {"error": f"Override {override.date.isoformat()}: {override_err}"},
+                        status_code=HTTPStatus.BAD_REQUEST,
+                    )]
+
         save_rule(rule)
 
         sync_effects = sync_provider_availability(provider_id)
+        if rule.date_overrides:
+            # Recurring blocks skip override dates, so they are redrawn too.
+            sync_effects.extend(build_recurring_blocks_resync_effects(
+                [rb for rb in get_all_recurring_blocks() if rb.provider_id == provider_id and rb.is_active]
+            ))
         if rule.is_active and rule.booking_interval.min_lead_hours > 0:
             sync_effects.extend(build_provider_lead_time_effects(provider_id, get_rules_for_provider(provider_id)))
         if rule.is_round or (prior_round is not None and prior_round.is_round):
@@ -1085,31 +1118,16 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         body, bad = self._object_body()
         if bad:
             return bad
-        # Validate time windows
-        windows = body.get("time_windows", [])
-        if not windows:
+        # This route takes open hours only; a closed date has its own control.
+        if not body.get("time_windows"):
             return [JSONResponse(
                 {"error": "At least one time window is required"},
                 status_code=HTTPStatus.BAD_REQUEST,
             )]
-        for w in windows:
-            if w.get("start", "") >= w.get("end", ""):
-                return [JSONResponse(
-                    {"error": "Invalid time window: start must be before end"},
-                    status_code=HTTPStatus.BAD_REQUEST,
-                )]
         override = DateOverride.from_dict(body)
-        # Validate override date falls on a scheduled weekday
-        day_names = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-        weekday_name = day_names[override.date.weekday()]
-        if weekday_name not in rule.weekly_schedule:
-            return [JSONResponse(
-                {"error": f"No hours scheduled on {weekday_name.title()}s — override not applicable"},
-                status_code=HTTPStatus.BAD_REQUEST,
-            )]
-        overlap_msg = check_override_overlap(rule, override)
-        if overlap_msg:
-            return [JSONResponse({"error": overlap_msg}, status_code=HTTPStatus.BAD_REQUEST)]
+        override_err = _override_error(rule, override)
+        if override_err:
+            return [JSONResponse({"error": override_err}, status_code=HTTPStatus.BAD_REQUEST)]
         # Replace existing override for the same date
         rule.date_overrides = [o for o in rule.date_overrides if o.date != override.date]
         rule.date_overrides.append(override)
@@ -2287,6 +2305,9 @@ class AvailabilityAPI(StaffSessionAuthMixin, SimpleAPI):
         body, bad = self._object_body()
         if bad:
             return bad
+        # Checked before anything is saved, so a bad level doesn't leave the admins half-changed.
+        if "default_access" in body and str(body.get("default_access")) not in ACCESS_LEVELS:
+            return self._bad_request(f"Default access must be one of: {', '.join(ACCESS_LEVELS)}")
         try:
             if "admin_role_codes" in body or "admin_staff_ids" in body:
                 role_codes = body.get("admin_role_codes", [])

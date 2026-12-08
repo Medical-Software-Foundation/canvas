@@ -59,7 +59,8 @@ function whenLabel(r, days) {
 function effectiveHtml(start, end, expired) {
   if (!start) return '<span class="col-empty">No start date</span>';
   if (expired && end) return '<span class="eff-ended">Ended ' + fmtDate(end) + '</span>';
-  if (!end || end === start) return fmtDate(start);
+  if (!end) return 'Since ' + fmtDate(start);
+  if (end === start) return fmtDate(start);
   var sameYear = start.slice(0, 4) === end.slice(0, 4);
   var from = sameYear
     ? new Date(start + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -562,6 +563,8 @@ var _expiredSummary = { count: 0, items: [] };
 var _expiredSel = {};
 var _EXPIRED_TYPES = {
   available: ['chip-avail', SVG_CHECK, 'Available'],
+  round: ['chip-round', SVG_ROUND, 'Facility round'],
+  fblock: ['chip-fblock', SVG_ROUND, 'Facility block'],
   blocked: ['chip-block', SVG_X, 'Blocked'],
   hold: ['chip-hold', SVG_PAUSE, 'Hold'],
   override: ['chip-override', SVG_OVERRIDE, 'Override'],
@@ -622,6 +625,8 @@ function renderExpiredPanel() {
   var last = null;
   document.getElementById('ep-rows').innerHTML = items.map(function(it, i) {
     var t = _EXPIRED_TYPES[it.kind] || _EXPIRED_TYPES.blocked;
+    // Rounds and facility blocks show their facility; an older save may have only its id.
+    var why = it.reason || (it.facility_id && (it.kind === 'round' || it.kind === 'fblock') ? facilityName(it.facility_id) : '');
     var next = last !== null && it.provider_id !== last;
     last = it.provider_id;
     return '<tr data-i="' + i + '" class="' + (_expiredSel[it.key] ? 'ep-sel ' : '') + (next ? 'ep-next-provider' : '') + '">' +
@@ -629,7 +634,7 @@ function renderExpiredPanel() {
       '<td>' + _escHtml(_expiredProviderName(it.provider_id)) + '</td>' +
       '<td><span class="type-chip ' + t[0] + '">' + t[1] + '</span>' + t[2] + '</td>' +
       '<td>' + _escHtml(it.when) + '</td>' +
-      '<td><div class="ep-reason" title="' + _escHtml(it.reason) + '">' + (it.reason ? _escHtml(it.reason) : '<span class="col-empty">—</span>') + '</div></td>' +
+      '<td><div class="ep-reason" title="' + _escHtml(why) + '">' + (why ? _escHtml(why) : '<span class="col-empty">—</span>') + '</div></td>' +
       '<td>' + fmtDate(it.ended) + '</td></tr>';
   }).join('');
   document.querySelectorAll('#ep-rows tr').forEach(function(tr) {
@@ -1803,7 +1808,7 @@ function renderAccordion() {
 
     if (!hasData) {
       html += '<div style="padding:32px 24px;text-align:center;color:var(--text-muted);font-size:14px;">No availability or blocks configured';
-      html += '<br><button class="btn btn-primary btn-sm" style="margin-top:12px;" onclick="addForProvider(' + _jsArg(pid) + ',\'available\')">+ Add Availability</button>';
+      if (!readOnly) html += '<br><button class="btn btn-primary btn-sm" style="margin-top:12px;" onclick="addForProvider(' + _jsArg(pid) + ',\'available\')">+ Add Availability</button>';
       html += '</div>';
     } else {
       html += '<table class="rule-table">' + RULE_TABLE_HEAD + '<tbody>';
@@ -2815,20 +2820,16 @@ async function saveRule() {
   let errors = [];
   let saved = 0;
 
+  // Overrides go in the same request as the rule, so a failed save keeps them and the
+  // form fallback (one form post, then a reload) saves them too.
   const overridesToAdd = _scheduleMode === 'recurring' ? _pendingOverrides.slice() : [];
   for (const pid of providerIds) {
-    const rule = Object.assign({}, ruleBase, { provider_id: pid, group_id: newGroupId });
+    const rule = Object.assign({}, ruleBase, { provider_id: pid, group_id: newGroupId, date_overrides: overridesToAdd });
     const data = await apiCall('/rules', { method: 'POST', body: JSON.stringify(rule) });
     if (data.error) { errors.push(data.error); continue; }
     saved++;
-    const newRuleId = data.rule && data.rule.id;
-    for (const o of overridesToAdd) {
-      if (!newRuleId) break;
-      const res = await apiCall('/rules/' + pid + '/' + newRuleId + '/overrides', { method: 'POST', body: JSON.stringify(o) });
-      if (res && res.error) errors.push('Override ' + fmtDate(o.date) + ': ' + res.error);
-    }
   }
-  _pendingOverrides = [];
+  if (saved > 0) _pendingOverrides = [];
 
   if (errors.length > 0) showMsg(errors.join('; '), 'error');
   else showMsg(saved === 1 ? 'Availability saved' : saved + ' availability rules created', 'success');
@@ -2893,6 +2894,11 @@ async function saveRecurringBlock() {
   const locationIds = what.locationIds;
   const reason = what.facilityId ? '' : document.getElementById('block_reason').value;
 
+  // Editing saves one provider's block; with more selected, the save would create new
+  // blocks and leave the original, so it is refused.
+  if ((editingId || document.getElementById('editing_block_id').value) && providerIds.length > 1) {
+    showMsg('Remove the added providers to edit this block, or add a new block for them.', 'error'); return;
+  }
   if (editingId && providerIds.length === 1) {
     const body = {
       id: editingId,
@@ -2976,10 +2982,10 @@ async function saveRecurringBlock() {
     else saved++;
   }
 
-  if (errors.length > 0) {
-    showMsg(errors.join('; '), 'error');
-  } else {
-    showMsg(saved === 1 ? 'Block created' : saved + ' blocks created', 'success');
+  if (errors.length > 0) showMsg(errors.join('; '), 'error');
+  else showMsg(saved === 1 ? 'Block created' : saved + ' blocks created', 'success');
+  // Once any block is saved, leave the form so a second Save can't create it twice.
+  if (saved > 0) {
     _skipDirtyCheck = true;
     await loadOverview();
     showTab('availability');
@@ -3011,6 +3017,11 @@ async function saveOneoffBlock() {
 
   if (entries.length === 0) {
     showMsg('Select at least one date', 'error'); return;
+  }
+  // Editing saves one provider's block; with more selected, the save would create new
+  // blocks and leave the original, so it is refused.
+  if ((blockId || document.getElementById('editing_recurring_block_id').value) && providerIds.length > 1) {
+    showMsg('Remove the added providers to edit this block, or add a new block for them.', 'error'); return;
   }
 
   // Multi-date edit path. Enters when either:
@@ -3168,8 +3179,9 @@ async function saveOneoffBlock() {
     else saved++;
   }
   if (errors.length > 0) showMsg(errors.join('; '), 'error');
-  else {
-    showMsg(saved === 1 ? 'Block created' : saved + ' blocks created', 'success');
+  else showMsg(saved === 1 ? 'Block created' : saved + ' blocks created', 'success');
+  // Once any block is saved, leave the form so a second Save can't create it twice.
+  if (saved > 0) {
     _skipDirtyCheck = true;
     await loadOverview();
     showTab('availability');
@@ -3435,14 +3447,18 @@ async function renderSettingsPanel() {
   // Fetch authoritative TZ data from backend
   try {
     var tzData = await apiCall('/provider-timezones/all');
-    var serverTzs = tzData.timezones || {};
-    // The server's list is the whole truth: anyone missing from it uses the practice timezone.
-    Object.keys(_providerTzMap).forEach(function(pid) {
-      if (!serverTzs[pid]) _providerTzMap[pid] = { timezone: _practiceTz, explicit: false };
-    });
-    Object.keys(serverTzs).forEach(function(pid) {
-      _providerTzMap[pid] = { timezone: serverTzs[pid], explicit: true };
-    });
+    // Only a real answer replaces what is shown: an error, or the form fallback's empty
+    // reply, leaves the current timezones alone.
+    if (tzData && !tzData.error && tzData.timezones && typeof tzData.timezones === 'object') {
+      var serverTzs = tzData.timezones;
+      // The server's list is the whole truth: anyone missing from it uses the practice timezone.
+      Object.keys(_providerTzMap).forEach(function(pid) {
+        if (!serverTzs[pid]) _providerTzMap[pid] = { timezone: _practiceTz, explicit: false };
+      });
+      Object.keys(serverTzs).forEach(function(pid) {
+        _providerTzMap[pid] = { timezone: serverTzs[pid], explicit: true };
+      });
+    }
   } catch (e) {}
 
   var body = document.getElementById('pv-rows');
@@ -4027,6 +4043,8 @@ function readRoundFields() {
   var facilityId = fpRoundFacility.getValue()[0] || '';
   if (!facilityId) return { error: 'Choose a facility for this round' };
   var raw = document.getElementById('round_max_visits').value.trim();
+  // Digits only: parseInt would read "2.5" as 2 and "3abc" as 3.
+  if (raw && !/^\d+$/.test(raw)) return { error: 'Visits per round must be a whole number of 1 or more' };
   var maxVisits = raw ? parseInt(raw, 10) : null;
   if (raw && !(maxVisits >= 1)) return { error: 'Visits per round must be a whole number of 1 or more' };
   return { fields: { facility_id: facilityId, max_visits: maxVisits, location_ids: [] } };
@@ -4279,7 +4297,8 @@ window.addEventListener('popstate', function() {
 
 // The viewer's access, sent with the page (engine.access.Access.summary).
 function paAccess() {
-  return (window.__PRELOADED__ && window.__PRELOADED__.access) || { is_admin: true };
+  // Missing access details mean no admin controls; the server checks every call either way.
+  return (window.__PRELOADED__ && window.__PRELOADED__.access) || { is_admin: false };
 }
 
 // The Scheduling switches, sent with the page and kept current by settings.js.

@@ -271,6 +271,9 @@ class TestEveryWeekdayIsChecked:
                                         effective_start=kw.pop("effective_start", date(2026, 11, 11)), **kw)
 
     def test_all_clashing_days_are_named(self):
+        from provider_availability.engine import settings
+
+        settings.set_feature("facility_rounds", True)
         saved = self._rule("saved", ["monday", "wednesday", "friday", "saturday", "sunday"], (9, 0), (17, 0),
                            facility_id="fac-1", facility_name="Apple Valley Care")
         new = self._rule("new", ["monday", "wednesday", "friday", "saturday", "sunday"], (9, 0), (17, 0))
@@ -278,6 +281,29 @@ class TestEveryWeekdayIsChecked:
             "Overlaps the facility round at Apple Valley Care on Mon, Wed, Fri, Sat, Sun: "
             "9:00 AM \u2013 5:00 PM conflicts with 9:00 AM \u2013 5:00 PM."
         )
+
+    def test_rounds_removed_by_the_switch_block_nothing(self):
+        from provider_availability.engine import settings
+        from provider_availability.engine.overlap import check_override_overlap
+        from provider_availability.engine.models import DateOverride
+
+        settings.set_feature("facility_rounds", True)
+        settings.set_feature("facility_rounds", False, keep_existing_overrides=False)
+        saved = self._rule("saved", ["monday"], (9, 0), (17, 0), facility_id="fac-1", facility_name="Apple Valley Care")
+        new = self._rule("new", ["monday"], (9, 0), (17, 0))
+        assert check_rule_overlap(new, existing_rules=[saved]) is None
+        # 2026-11-16 is a Monday.
+        ovr = DateOverride(date=date(2026, 11, 16), time_windows=[TimeWindow(start=time(9, 0), end=time(12, 0))])
+        assert check_override_overlap(new, ovr, existing_rules=[saved]) is None
+
+    def test_kept_rounds_still_block(self):
+        from provider_availability.engine import settings
+
+        settings.set_feature("facility_rounds", True)
+        settings.set_feature("facility_rounds", False, keep_existing_overrides=True)
+        saved = self._rule("saved", ["monday"], (9, 0), (17, 0), facility_id="fac-1", facility_name="Apple Valley Care")
+        new = self._rule("new", ["monday"], (9, 0), (17, 0))
+        assert check_rule_overlap(new, existing_rules=[saved]) is not None
 
     def test_a_clash_on_a_later_weekday_is_caught(self):
         # The first shared date is a Monday with no clash; Tuesday clashes.

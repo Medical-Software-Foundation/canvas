@@ -9,7 +9,7 @@ the practice had before these settings existed.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 from provider_availability.engine.storage import (
     ACCESS_KEY,
@@ -18,6 +18,7 @@ from provider_availability.engine.storage import (
     _get_cache,
     load_setting,
     save_setting,
+    update_setting,
 )
 
 # Feature switches. The original five start on, which is how the plugin behaved
@@ -35,10 +36,13 @@ _MAX_GROUP_NAME = 80
 
 # ── Feature switches ───────────────────────────────────────────────────
 
+def _features_from(stored: dict[str, Any]) -> dict[str, bool]:
+    return {name: bool(stored.get(name, name not in _STARTS_OFF)) for name in FEATURES}
+
+
 def get_features() -> dict[str, bool]:
     """Every feature and whether it is on. Unknown stored keys are dropped."""
-    stored = load_setting(_get_cache(), FEATURES_KEY, {}) or {}
-    return {name: bool(stored.get(name, name not in _STARTS_OFF)) for name in FEATURES}
+    return _features_from(load_setting(_get_cache(), FEATURES_KEY, {}) or {})
 
 
 def is_feature_on(name: str) -> bool:
@@ -54,19 +58,22 @@ def set_feature(name: str, on: bool, keep_existing_overrides: bool = True) -> di
     """Turn one feature on or off. Raises ValueError for an unknown feature."""
     if name not in FEATURES:
         raise ValueError(f"Unknown feature: {name}")
-    stored = dict(load_setting(_get_cache(), FEATURES_KEY, {}) or {})
-    stored.update(get_features())
-    stored[name] = bool(on)
-    if name == "overrides":
-        stored[_KEEP_OVERRIDES] = bool(on) or bool(keep_existing_overrides)
-    if name == "facility_rounds":
-        # keep_existing_overrides doubles as "keep existing rounds" for this switch.
-        stored[_KEEP_ROUNDS] = bool(on) or bool(keep_existing_overrides)
-    if name == "holds":
-        # And as "keep existing holds" for this one.
-        stored[_KEEP_HOLDS] = bool(on) or bool(keep_existing_overrides)
-    save_setting(_get_cache(), FEATURES_KEY, stored)
-    return get_features()
+
+    def change(saved: Any) -> dict[str, Any]:
+        stored = dict(saved or {})
+        stored.update(_features_from(stored))
+        stored[name] = bool(on)
+        if name == "overrides":
+            stored[_KEEP_OVERRIDES] = bool(on) or bool(keep_existing_overrides)
+        if name == "facility_rounds":
+            # keep_existing_overrides doubles as "keep existing rounds" for this switch.
+            stored[_KEEP_ROUNDS] = bool(on) or bool(keep_existing_overrides)
+        if name == "holds":
+            # And as "keep existing holds" for this one.
+            stored[_KEEP_HOLDS] = bool(on) or bool(keep_existing_overrides)
+        return stored
+
+    return _features_from(update_setting(_get_cache(), FEATURES_KEY, change, {}))
 
 
 _KEEP_ROUNDS = "facility_rounds_keep_existing"
@@ -126,15 +133,28 @@ def get_rule_defaults() -> dict[str, int]:
     return {field: int(stored.get(field, 0) or 0) for field in _RULE_DEFAULT_FIELDS}
 
 
+def _whole_number(raw: Any) -> int | None:
+    """``raw`` as a whole number, or None. True/False and 2.7 are not whole numbers; 3.0 and "3" are."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, float):
+        return int(raw) if raw.is_integer() else None
+    if isinstance(raw, str):
+        text = raw.strip()
+        digits = text[1:] if text.startswith("-") else text
+        return int(text) if digits.isdigit() else None
+    return None
+
+
 def set_rule_defaults(values: dict[str, Any]) -> dict[str, int]:
     """Save the defaults. Raises ValueError for anything that is not a whole number from 0 to 10080."""
     cleaned: dict[str, int] = {}
     for field in _RULE_DEFAULT_FIELDS:
-        raw = values.get(field, 0)
-        try:
-            n = int(raw)
-        except (TypeError, ValueError):
-            raise ValueError(f"{field} must be a whole number") from None
+        n = _whole_number(values.get(field, 0))
+        if n is None:
+            raise ValueError(f"{field} must be a whole number")
         if n < 0 or n > 10080:
             raise ValueError(f"{field} must be between 0 and 10080")
         cleaned[field] = n
@@ -153,7 +173,11 @@ def get_access_config() -> dict[str, Any]:
     ``admins_saved`` is true once admins have been saved: from then on an empty
     admin set means nobody but Canvas Support, not everyone.
     """
-    stored = load_setting(_get_cache(), ACCESS_KEY, {}) or {}
+    return _access_from(load_setting(_get_cache(), ACCESS_KEY, {}) or {})
+
+
+def _access_from(stored: dict[str, Any]) -> dict[str, Any]:
+    """The saved access record, cleaned up into the shape ``get_access_config`` returns."""
     level = stored.get("default_access", DEFAULT_ACCESS)
     groups = [
         {
@@ -185,32 +209,48 @@ def _role_code(code: Any) -> str:
     return str(code or "").strip().upper()
 
 
-def _save_access_config(config: dict[str, Any]) -> dict[str, Any]:
+def _access_stored(config: dict[str, Any]) -> dict[str, Any]:
     stored = {k: v for k, v in config.items() if k != "default_access_saved"}
     if not config.get("default_access_saved"):
         stored.pop("default_access", None)
-    save_setting(_get_cache(), ACCESS_KEY, stored)
-    return get_access_config()
+    return stored
+
+
+def _update_access(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    """Change the access record with its row locked (see ``storage.update_setting``)."""
+
+    def apply(saved: Any) -> dict[str, Any]:
+        config = _access_from(saved or {})
+        change(config)
+        return _access_stored(config)
+
+    return _access_from(update_setting(_get_cache(), ACCESS_KEY, apply, {}))
 
 
 def set_admins(role_codes: Any, staff_ids: Any) -> dict[str, Any]:
     """Replace the admin roles and admin people, and mark admins as set up."""
     if not isinstance(role_codes, list):
         raise ValueError("admin_role_codes must be a list")
-    config = get_access_config()
-    config["admin_role_codes"] = sorted({_role_code(c) for c in role_codes if _role_code(c)})
-    config["admin_staff_ids"] = _clean_ids(staff_ids)
-    config["admins_saved"] = True
-    return _save_access_config(config)
+    codes = sorted({_role_code(c) for c in role_codes if _role_code(c)})
+    people = _clean_ids(staff_ids)
+
+    def change(config: dict[str, Any]) -> None:
+        config["admin_role_codes"] = codes
+        config["admin_staff_ids"] = people
+        config["admins_saved"] = True
+
+    return _update_access(change)
 
 
 def set_default_access(level: str) -> dict[str, Any]:
     if level not in ACCESS_LEVELS:
         raise ValueError(f"Default access must be one of: {', '.join(ACCESS_LEVELS)}")
-    config = get_access_config()
-    config["default_access"] = level
-    config["default_access_saved"] = True
-    return _save_access_config(config)
+
+    def change(config: dict[str, Any]) -> None:
+        config["default_access"] = level
+        config["default_access_saved"] = True
+
+    return _update_access(change)
 
 
 def _clean_ids(values: Any) -> list[str]:
@@ -235,32 +275,36 @@ def save_group(name: str, schedulers: Any, providers: Any, group_id: str = "") -
         raise ValueError("Group name is required")
     if len(clean_name) > _MAX_GROUP_NAME:
         raise ValueError(f"Group name must be {_MAX_GROUP_NAME} characters or fewer")
-    config = get_access_config()
-    groups = config["groups"]
-    if any(g["name"].lower() == clean_name.lower() and g["id"] != group_id for g in groups):
-        raise ValueError(f"A group named {clean_name} already exists")
     group = {
         "id": group_id or uuid.uuid4().hex,
         "name": clean_name,
         "schedulers": _clean_ids(schedulers),
         "providers": _clean_ids(providers),
     }
-    if group_id:
-        index = next((i for i, g in enumerate(groups) if g["id"] == group_id), None)
-        if index is None:
-            raise ValueError("Group not found")
-        groups[index] = group
-    else:
-        groups.append(group)
-    _save_access_config(config)
+
+    def change(config: dict[str, Any]) -> None:
+        groups = config["groups"]
+        if any(g["name"].lower() == clean_name.lower() and g["id"] != group_id for g in groups):
+            raise ValueError(f"A group named {clean_name} already exists")
+        if group_id:
+            index = next((i for i, g in enumerate(groups) if g["id"] == group_id), None)
+            if index is None:
+                raise ValueError("Group not found")
+            groups[index] = group
+        else:
+            groups.append(group)
+
+    _update_access(change)
     return group
 
 
 def delete_group(group_id: str) -> bool:
-    config = get_access_config()
-    kept = [g for g in config["groups"] if g["id"] != group_id]
-    if len(kept) == len(config["groups"]):
-        return False
-    config["groups"] = kept
-    _save_access_config(config)
-    return True
+    found: list[bool] = []
+
+    def change(config: dict[str, Any]) -> None:
+        kept = [g for g in config["groups"] if g["id"] != group_id]
+        found.append(len(kept) != len(config["groups"]))
+        config["groups"] = kept
+
+    _update_access(change)
+    return found[0]

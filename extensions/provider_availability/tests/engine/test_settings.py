@@ -41,11 +41,16 @@ class TestRuleDefaults:
         assert settings.get_rule_defaults() == saved
         assert settings_cache.data[RULE_DEFAULTS_KEY] == saved
 
-    @pytest.mark.parametrize("value", [-1, 10081, "ten", None])
+    @pytest.mark.parametrize("value", [-1, 10081, "ten", None, True, False, 2.7, "2.5", "3abc"])
     def test_bad_values_are_rejected(self, settings_cache, value):
         with pytest.raises(ValueError):
             settings.set_rule_defaults({"buffer_pre": value, "buffer_post": 0, "min_lead_hours": 0})
         assert RULE_DEFAULTS_KEY not in settings_cache.data
+
+
+@pytest.mark.parametrize("value, expected", [(15, 15), (15.0, 15), ("15", 15), (" 30 ", 30), (0, 0)])
+def test_whole_numbers_in_any_form_are_saved(value, expected):
+    assert settings.set_rule_defaults({"buffer_pre": value})["buffer_pre"] == expected
 
 
 class TestAccessConfig:

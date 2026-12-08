@@ -12,7 +12,9 @@ from provider_availability.engine.storage import (
     PRACTICE_TZ_KEY,
     SCHEDULABLE_ROLES_KEY,
     copy_settings_to_table,
+    NEVER_SAVED_TTL_SECONDS,
     load_setting,
+    refresh_all_ttls,
     save_setting,
 )
 from provider_availability.protocols.settings_copy import CopySettingsOnInstall
@@ -67,6 +69,53 @@ class TestLoadSetting:
             assert storage.get_schedulable_roles() is None
             storage.set_schedulable_roles(["MD"])
             assert storage.get_schedulable_roles() == ["MD"]
+
+
+class TestNeverSavedMarker:
+    def test_the_marker_expires_in_five_minutes(self, saved_settings):
+        cache = MagicMock()
+        cache.get.return_value = None
+        assert load_setting(cache, ACCESS_KEY, {}) == {}
+        assert cache.set.mock_calls == [call(ACCESS_KEY, {"pa_never_saved": True}, timeout_seconds=NEVER_SAVED_TTL_SECONDS)]
+        assert NEVER_SAVED_TTL_SECONDS == 300
+
+    def test_the_six_hour_renewal_leaves_the_marker_to_expire(self, saved_settings):
+        cache = FakeCache()
+        load_setting(cache, ACCESS_KEY, {})
+        load_setting(cache, PRACTICE_TZ_KEY)
+        cache.set(FEATURES_KEY, {"holds": False})
+        renewed = []
+        real_set = cache.set
+        cache.set = lambda key, value, timeout_seconds=None: (renewed.append(key), real_set(key, value, timeout_seconds))
+        with patch("provider_availability.engine.storage._get_cache", return_value=cache):
+            refresh_all_ttls()
+        assert FEATURES_KEY in renewed
+        assert ACCESS_KEY not in renewed
+        assert PRACTICE_TZ_KEY not in renewed
+
+
+class TestSavesBuildOnTheTable:
+    def test_a_save_reads_the_locked_row_not_a_stale_cache(self, settings_cache, saved_settings):
+        settings.save_group("North", [], [ADMIN])
+        # Another process's cache copy from before that save.
+        settings_cache.data[ACCESS_KEY] = {"groups": []}
+        settings.save_group("South", [], [ADMIN])
+        assert [g["name"] for g in settings.get_access_config()["groups"]] == ["North", "South"]
+        assert saved_settings.locks == 2
+
+    def test_a_refused_change_saves_nothing(self, settings_cache, saved_settings):
+        settings.save_group("North", [], [ADMIN])
+        before = dict(saved_settings.rows)
+        with pytest.raises(ValueError):
+            settings.save_group("north", [], [])
+        assert saved_settings.rows == before
+
+    def test_features_build_on_the_table(self, settings_cache, saved_settings):
+        settings.set_feature("holds", False, keep_existing_overrides=False)
+        settings_cache.data[FEATURES_KEY] = {}
+        settings.set_feature("buffers", False)
+        features = settings.get_features()
+        assert (features["holds"], features["buffers"]) == (False, False)
 
 
 class TestSaveSetting:

@@ -73,7 +73,8 @@ class TestListExpired:
         by_key = {i["key"]: i for i in items}
         assert sorted(by_key) == ["block:b-old", "block:b-p2", "override:r-recent:2026-08-01", "recurring:rb-old", "rule:r-old"]
         assert by_key["rule:r-old"] == {"key": "rule:r-old", "provider_id": "p1", "kind": "available",
-                                         "when": "Mon, Wed, Fri 9:00 AM – 3:00 PM", "reason": "Office hours", "ended": "2026-09-01"}
+                                         "when": "Mon, Wed, Fri 9:00 AM – 3:00 PM", "reason": "Office hours",
+                                         "facility_id": "", "ended": "2026-09-01"}
         assert by_key["block:b-old"]["when"] == "Tue 9/1 9:00 AM – 1:30 PM"
         assert by_key["override:r-recent:2026-08-01"]["when"] == "Sat 8/1 closed"
         assert by_key["recurring:rb-old"]["kind"] == "hold"
@@ -88,6 +89,27 @@ class TestListExpired:
     def test_only_requested_providers(self):
         with _with(_Store()):
             assert [i["key"] for i in list_expired(["p2"], TODAY)] == ["block:b-p2"]
+
+
+class TestFacilityItems:
+    """Rounds and facility blocks are labeled as on the availability list, with the facility as the reason."""
+
+    def test_rounds_and_facility_blocks_show_their_facility(self):
+        old = date(2026, 9, 1)
+        round_rule = ProviderAvailabilityRule(provider_id="p1", id="r-round", effective_end=old,
+                                              facility_id="fac-1", facility_name="Pine Ridge")
+        fblock = AdminBlock(provider_id="p1", id="b-fac", start=dt.datetime(2026, 9, 1, 9), end=dt.datetime(2026, 9, 1, 12),
+                            facility_id="fac-1", facility_name="Pine Ridge")
+        weekly_fblock = RecurringBlock(provider_id="p1", id="rb-fac", effective_end=old,
+                                       facility_id="fac-2", facility_name="Apple Valley")
+        with patch(f"{MODULE}.get_all_rules", return_value=[round_rule]), \
+             patch(f"{MODULE}.get_all_blocks", return_value=[fblock]), \
+             patch(f"{MODULE}.get_all_recurring_blocks", return_value=[weekly_fblock]):
+            by_key = {i["key"]: i for i in list_expired(["p1"], TODAY)}
+        assert (by_key["rule:r-round"]["kind"], by_key["rule:r-round"]["reason"]) == ("round", "Pine Ridge")
+        assert (by_key["block:b-fac"]["kind"], by_key["block:b-fac"]["reason"]) == ("fblock", "Pine Ridge")
+        assert (by_key["recurring:rb-fac"]["kind"], by_key["recurring:rb-fac"]["reason"]) == ("fblock", "Apple Valley")
+        assert by_key["recurring:rb-fac"]["facility_id"] == "fac-2"
 
 
 class TestExpiredSummary:

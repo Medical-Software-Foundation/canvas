@@ -370,7 +370,7 @@ details.how summary { cursor: pointer; color: var(--accent); font-weight: 600; f
 .roles-fallback-note { font-size: 13px; color: #9a5b00; }
 
 /* Read-only cards: no add, edit or delete controls (the server refuses those changes anyway) */
-.provider-card.read-only .btn-avail, .provider-card.read-only .btn-block-add, .provider-card.read-only .row-actions { display: none; }
+.provider-card.read-only .btn-avail, .provider-card.read-only .btn-block-add, .provider-card.read-only .row-actions, .provider-card.read-only .rule-acts { display: none; }
 
 /* Features switched off in Settings (admin.js applyFeatureVisibility) */
 .feature-off-holds #type-hold { display: none !important; }
