@@ -12,7 +12,8 @@ Computes available time slots by:
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from canvas_sdk.v1.data.appointment import Appointment, AppointmentProgressStatus
 from canvas_sdk.v1.data import Event
@@ -349,9 +350,14 @@ def _get_schedule_event_blocks(
     repeating = Q(recurrence__isnull=False) & ~Q(recurrence="")
     still_running = Q(recurrence_ends_at__isnull=True) | Q(recurrence_ends_at__gt=start)
     # Only this provider's calendars: another profile with the same name has its own.
-    own_ids = list(Calendar.objects.filter(own_calendars_q(provider_id, provider_name)).values_list("id", flat=True))
-    if not own_ids:
+    own = list(
+        Calendar.objects.filter(own_calendars_q(provider_id, provider_name)).values_list("id", "dbid", "timezone")
+    )
+    if not own:
         return []
+    own_ids = [cal_id for cal_id, _, _ in own]
+    # A repeating event keeps its wall-clock time in its calendar's time zone.
+    zones = {dbid: str(tz or "UTC") for _, dbid, tz in own}
     events = Event.objects.filter(
         Q(ends_at__gt=start) | (repeating & still_running),
         calendar__id__in=own_ids,
@@ -365,48 +371,76 @@ def _get_schedule_event_blocks(
     return [
         (to_provider_naive(s, provider_id), to_provider_naive(e, provider_id))
         for event in events
-        for s, e in _occurrences(event, start, end)
+        for s, e in _occurrences(event, start, end, zones.get(event.calendar_id, "UTC"))
     ]
 
 
 _BYDAY = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
 
 
-def _occurrences(event: Event, start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+def _zone(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name or "UTC")
+    except (KeyError, ValueError):  # an unknown zone raises a KeyError subclass
+        return ZoneInfo("UTC")
+
+
+def _occurrences(
+    event: Event, start: datetime, end: datetime, tz_name: str = "UTC"
+) -> list[tuple[datetime, datetime]]:
     """Occurrences of an event that overlap [start, end).
 
     Handles the recurrences Canvas events use (FREQ=DAILY or WEEKLY, INTERVAL,
-    BYDAY). Occurrences step in UTC from the series start, and an occurrence
-    moved or removed on its own is still counted, so this can over-block but
-    never under-block.
+    BYDAY). Like Canvas, a series keeps its wall-clock time in the calendar's
+    time zone across daylight saving changes, and weeks start on Monday, so an
+    every-2-weeks rule counts whole Monday-to-Sunday weeks. An occurrence moved
+    or removed on its own is still counted, so this can over-block but never
+    under-block.
     """
     if not event.recurrence:
         return [(event.starts_at, event.ends_at)]
     parts = dict(p.split("=", 1) for p in event.recurrence.split(";") if "=" in p)
     interval = max(1, int(parts.get("INTERVAL") or 1))
-    length = event.ends_at - event.starts_at
-    stop = min(end, event.recurrence_ends_at) if event.recurrence_ends_at else end
-    first = event.starts_at
+    naive = event.starts_at.tzinfo is None
+
+    def utc(value: datetime) -> datetime:
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+    first, length = utc(event.starts_at), event.ends_at - event.starts_at
+    range_start, range_end = utc(start), utc(end)
+    stop = min(range_end, utc(event.recurrence_ends_at)) if event.recurrence_ends_at else range_end
+    tz = _zone(tz_name)
+    wall = first.astimezone(tz).replace(tzinfo=None)  # the series' local start
 
     if parts.get("FREQ") == "DAILY":
-        step, offsets = timedelta(days=interval), [timedelta(0)]
+        period_days, anchor, offsets = interval, wall, [0]
     elif parts.get("FREQ") == "WEEKLY":
-        days = [_BYDAY[d] for d in parts.get("BYDAY", "").split(",") if d in _BYDAY] or [first.weekday()]
-        step = timedelta(weeks=interval)
-        offsets = sorted(timedelta(days=(d - first.weekday()) % 7) for d in days)
+        days = sorted({_BYDAY[d] for d in parts.get("BYDAY", "").split(",") if d in _BYDAY} or {wall.weekday()})
+        period_days, anchor, offsets = 7 * interval, wall - timedelta(days=wall.weekday()), days
     else:
         return [(event.starts_at, event.ends_at)]
 
-    # Skip whole periods that end before the range starts.
-    skip = max(0, int((start - length - first) / step))
-    period = first + skip * step
+    def instant(local: datetime) -> datetime:
+        return local.replace(tzinfo=tz).astimezone(timezone.utc)
+
+    def out(value: datetime) -> datetime:
+        return value.replace(tzinfo=None) if naive else value
+
+    # Jump to the period just before the range rather than stepping from the start.
+    behind = (range_start - length).astimezone(tz).replace(tzinfo=None) - anchor
+    period = max(0, behind.days // period_days - 1)
     found: list[tuple[datetime, datetime]] = []
-    while period < stop:
+    while instant(anchor + timedelta(days=period * period_days)) < stop:
+        base = anchor + timedelta(days=period * period_days)
         for offset in offsets:
-            occ = period + offset
-            if first <= occ < stop and occ + length > start:
-                found.append((occ, occ + length))
-        period += step
+            local = base + timedelta(days=offset)
+            occ = instant(local)
+            if local < wall or occ >= stop:
+                continue
+            occ_end = instant(local + length)
+            if occ_end > range_start:
+                found.append((out(occ), out(occ_end)))
+        period += 1
     return found
 
 

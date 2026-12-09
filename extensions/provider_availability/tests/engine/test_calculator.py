@@ -1,7 +1,7 @@
 """Tests for provider_availability.engine.calculator."""
 
 import datetime as dt
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import pytest
 from types import SimpleNamespace
 from typing import Any
@@ -33,7 +33,7 @@ CALC_MODULE = "provider_availability.engine.calculator"
 def _provider_owns_one_calendar():
     """The provider's own calendars are looked up first; give it one."""
     with patch(f"{CALC_MODULE}.Calendar.objects") as mock_cals:
-        mock_cals.filter.return_value.values_list.return_value = ["cal-own"]
+        mock_cals.filter.return_value.values_list.return_value = [("cal-own", 1, "UTC")]
         yield mock_cals
 
 
@@ -756,6 +756,45 @@ class TestRepeatingEventOccurrences:
 
         once = self._event(datetime(2026, 3, 9, 10), datetime(2026, 3, 9, 11), "")
         assert _occurrences(once, datetime(2026, 3, 9), datetime(2026, 3, 10)) == [
+            (datetime(2026, 3, 9, 10), datetime(2026, 3, 9, 11))
+        ]
+
+
+    def test_series_keeps_its_wall_clock_time_across_daylight_saving(self):
+        from provider_availability.engine.calculator import _occurrences
+
+        # 9:00-10:00 Pacific every Monday, starting in winter (17:00 UTC).
+        utc = timezone.utc
+        weekly = self._event(datetime(2026, 1, 5, 17, tzinfo=utc), datetime(2026, 1, 5, 18, tzinfo=utc),
+                             "FREQ=WEEKLY;INTERVAL=1;BYDAY=MO")
+        got = _occurrences(weekly, datetime(2026, 3, 16, tzinfo=utc), datetime(2026, 3, 17, tzinfo=utc),
+                           "America/Los_Angeles")
+        # After the March change 9:00 Pacific is 16:00 UTC.
+        assert got == [(datetime(2026, 3, 16, 16, tzinfo=utc), datetime(2026, 3, 16, 17, tzinfo=utc))]
+
+    def test_series_in_utc_without_a_calendar_zone(self):
+        from provider_availability.engine.calculator import _occurrences
+
+        utc = timezone.utc
+        weekly = self._event(datetime(2026, 1, 5, 17, tzinfo=utc), datetime(2026, 1, 5, 18, tzinfo=utc),
+                             "FREQ=WEEKLY;INTERVAL=1;BYDAY=MO")
+        got = _occurrences(weekly, datetime(2026, 3, 16, tzinfo=utc), datetime(2026, 3, 17, tzinfo=utc), "Not/AZone")
+        assert got == [(datetime(2026, 3, 16, 17, tzinfo=utc), datetime(2026, 3, 16, 18, tzinfo=utc))]
+
+    def test_every_other_week_counts_weeks_from_monday(self):
+        from provider_availability.engine.calculator import _occurrences
+
+        # Starts Wednesday Jan 7 with Monday and Wednesday: the first week's Monday
+        # is before the start, and the next Monday in the series is Jan 19.
+        rule = self._event(datetime(2026, 1, 7, 12), datetime(2026, 1, 7, 13), "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE")
+        got = _occurrences(rule, datetime(2026, 1, 1), datetime(2026, 1, 22))
+        assert [s.day for s, _ in got] == [7, 19, 21]
+
+    def test_unknown_frequency_is_returned_as_is(self):
+        from provider_availability.engine.calculator import _occurrences
+
+        monthly = self._event(datetime(2026, 3, 9, 10), datetime(2026, 3, 9, 11), "FREQ=MONTHLY")
+        assert _occurrences(monthly, datetime(2026, 3, 9), datetime(2026, 3, 10)) == [
             (datetime(2026, 3, 9, 10), datetime(2026, 3, 9, 11))
         ]
 
