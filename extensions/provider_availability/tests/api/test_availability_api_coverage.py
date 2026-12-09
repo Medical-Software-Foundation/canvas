@@ -1578,7 +1578,7 @@ class TestRoundSave:
     @patch(f"{MODULE}.resolve_provider_id", return_value=PROVIDER_ID)
     def test_round_saved_with_the_facility_name_from_canvas(self, _resolve, _access, _feature, _overlap, _sync, _lead):
         handler = _make_handler(json_body=dict(ROUND_BODY))
-        with patch("provider_availability.engine.facilities.active_facility_name", return_value="Apple Valley Care"), \
+        with patch("provider_availability.engine.facilities.active_facility_name", return_value="Juniper Ridge Care"), \
              patch(f"{MODULE}.get_rules_for_provider", return_value=[]), \
              patch(f"{MODULE}.refresh_round_limits", return_value=["round-fx"]) as refresh, \
              patch(f"{MODULE}.save_rule") as save:
@@ -1586,8 +1586,8 @@ class TestRoundSave:
         data, code = _parse(result[-1])
         assert code == HTTPStatus.CREATED
         saved = save.call_args.args[0]
-        assert (saved.facility_id, saved.facility_name, saved.max_visits) == (ROUND_FACILITY_ID, "Apple Valley Care", 10)
-        assert data["rule"]["facility_name"] == "Apple Valley Care"
+        assert (saved.facility_id, saved.facility_name, saved.max_visits) == (ROUND_FACILITY_ID, "Juniper Ridge Care", 10)
+        assert data["rule"]["facility_name"] == "Juniper Ridge Care"
         assert "sync-fx" in result
         assert "round-fx" in result
         assert refresh.mock_calls == [call(PROVIDER_ID)]
@@ -1615,7 +1615,7 @@ class TestRoundSave:
         sibling = ProviderAvailabilityRule(id="r2", provider_id=PROVIDER_ID_2, group_id="g1")
         body = dict(ROUND_BODY, id=RULE_ID, group_id="g1", apply_to_group=True, max_visits=6)
         handler = _make_handler(json_body=body)
-        with patch("provider_availability.engine.facilities.active_facility_name", return_value="Apple Valley Care"), \
+        with patch("provider_availability.engine.facilities.active_facility_name", return_value="Juniper Ridge Care"), \
              patch(f"{MODULE}.get_rules_by_group", return_value=[sibling]), \
              patch(f"{MODULE}.get_rule_by_id", return_value=None), \
              patch(f"{MODULE}.get_rules_for_provider", return_value=[]), \
@@ -1624,7 +1624,7 @@ class TestRoundSave:
             handler.update_rule_group()
         saved = {r.id: r for r in (c.args[0] for c in save.call_args_list)}
         assert (saved["r2"].facility_id, saved["r2"].facility_name, saved["r2"].max_visits) == (
-            ROUND_FACILITY_ID, "Apple Valley Care", 6,
+            ROUND_FACILITY_ID, "Juniper Ridge Care", 6,
         )
         assert sorted(c.args[0] for c in refresh.mock_calls) == sorted([PROVIDER_ID, PROVIDER_ID_2])
 

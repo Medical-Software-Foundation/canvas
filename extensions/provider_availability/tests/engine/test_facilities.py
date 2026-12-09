@@ -23,8 +23,8 @@ FACILITY_ID = "0d3c9f4e-5a2b-4c8d-9e1f-123456789abc"
 class TestActiveFacilityName:
     def test_returns_the_name_of_an_active_facility(self):
         with patch(f"{MODULE}.Facility.objects") as objects:
-            objects.filter.return_value.values_list.return_value.first.return_value = "Apple Valley Care"
-            assert active_facility_name(FACILITY_ID) == "Apple Valley Care"
+            objects.filter.return_value.values_list.return_value.first.return_value = "Juniper Ridge Care"
+            assert active_facility_name(FACILITY_ID) == "Juniper Ridge Care"
             assert objects.filter.call_args.kwargs == {"id": FACILITY_ID, "active": True}
 
     def test_unknown_or_inactive_facility(self):
@@ -47,18 +47,18 @@ class TestCheckRound:
 
     def test_a_round_takes_the_facility_name_from_canvas_not_the_payload(self):
         body = {"facility_id": FACILITY_ID, "facility_name": "Typed by the browser", "max_visits": 6, "location_ids": ["loc-1"]}
-        with patch(f"{MODULE}.active_facility_name", return_value="Apple Valley Care"):
+        with patch(f"{MODULE}.active_facility_name", return_value="Juniper Ridge Care"):
             assert check_round(body, rounds_on=True) is None
-        assert body == {"facility_id": FACILITY_ID, "facility_name": "Apple Valley Care", "max_visits": 6, "location_ids": []}
+        assert body == {"facility_id": FACILITY_ID, "facility_name": "Juniper Ridge Care", "max_visits": 6, "location_ids": []}
 
     @pytest.mark.parametrize("limit", [None, "", " ", 1, 6, "6", 4.0])
     def test_a_visit_limit_can_be_empty_or_a_whole_number(self, limit):
-        with patch(f"{MODULE}.active_facility_name", return_value="Apple Valley Care"):
+        with patch(f"{MODULE}.active_facility_name", return_value="Juniper Ridge Care"):
             assert check_round({"facility_id": FACILITY_ID, "max_visits": limit}, rounds_on=True) is None
 
     @pytest.mark.parametrize("limit", [0, -2, "0", "ten", "4.5", 4.5, True, [4], "\u00b2", "9" * 5000])
     def test_a_visit_limit_that_is_not_a_whole_number_of_1_or_more_is_refused(self, limit):
-        with patch(f"{MODULE}.active_facility_name", return_value="Apple Valley Care"):
+        with patch(f"{MODULE}.active_facility_name", return_value="Juniper Ridge Care"):
             assert check_round({"facility_id": FACILITY_ID, "max_visits": limit}, rounds_on=True) == (
                 "Visits per round must be a whole number of 1 or more, or left empty."
             )
@@ -74,9 +74,9 @@ class TestCheckRound:
 
     def test_a_saved_round_can_still_be_edited_while_the_switch_is_off(self):
         body = {"facility_id": FACILITY_ID}
-        with patch(f"{MODULE}.active_facility_name", return_value="Apple Valley Care"):
+        with patch(f"{MODULE}.active_facility_name", return_value="Juniper Ridge Care"):
             assert check_round(body, rounds_on=False, existing_facility_id=FACILITY_ID) is None
-        assert body["facility_name"] == "Apple Valley Care"
+        assert body["facility_name"] == "Juniper Ridge Care"
 
     def test_moving_a_saved_round_to_another_facility_needs_the_switch_on(self):
         other = "11111111-2222-3333-4444-555555555555"
@@ -88,10 +88,10 @@ class TestCheckRound:
 class TestActiveFacilities:
     def test_sorted_by_name(self):
         with patch(f"{MODULE}.Facility.objects") as objects:
-            objects.filter.return_value.values_list.return_value = [(FACILITY_ID, "willow Bend"), ("f2", "Apple Valley"), ("f3", None)]
+            objects.filter.return_value.values_list.return_value = [(FACILITY_ID, "willow Bend"), ("f2", "Juniper Ridge"), ("f3", None)]
             assert get_active_facilities() == [
                 {"id": "f3", "name": ""},
-                {"id": "f2", "name": "Apple Valley"},
+                {"id": "f2", "name": "Juniper Ridge"},
                 {"id": FACILITY_ID, "name": "willow Bend"},
             ]
         assert objects.filter.call_args.kwargs == {"active": True}
@@ -102,8 +102,8 @@ class TestFacilitySuggestions:
         now = datetime(2026, 11, 9, tzinfo=UTC)
         with patch(f"{MODULE}.PatientFacilityAddress.objects") as objects:
             rows = objects.filter.return_value.values.return_value.annotate.return_value.order_by.return_value
-            rows.__iter__.return_value = iter([{"facility__id": FACILITY_ID, "facility__name": "Apple Valley Care", "patients": 22}])
-            assert facility_suggestions("prov-1", now=now) == [{"id": FACILITY_ID, "name": "Apple Valley Care", "patients": 22}]
+            rows.__iter__.return_value = iter([{"facility__id": FACILITY_ID, "facility__name": "Juniper Ridge Care", "patients": 22}])
+            assert facility_suggestions("prov-1", now=now) == [{"id": FACILITY_ID, "name": "Juniper Ridge Care", "patients": 22}]
         assert objects.filter.call_args.kwargs == {
             "state": "active",
             "facility__active": True,
@@ -149,7 +149,7 @@ class TestCheckBlockFacility:
         }
 
     def test_title(self):
-        assert facility_block_title("Apple Valley Care") == "Apple Valley Care Visit"
+        assert facility_block_title("Juniper Ridge Care") == "Juniper Ridge Care Visit"
 
     def test_needs_an_active_facility(self):
         with patch(f"{MODULE}.active_facility_name", return_value=None):

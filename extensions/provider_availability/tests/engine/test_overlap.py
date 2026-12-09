@@ -275,10 +275,10 @@ class TestEveryWeekdayIsChecked:
 
         settings.set_feature("facility_rounds", True)
         saved = self._rule("saved", ["monday", "wednesday", "friday", "saturday", "sunday"], (9, 0), (17, 0),
-                           facility_id="fac-1", facility_name="Apple Valley Care")
+                           facility_id="fac-1", facility_name="Juniper Ridge Care")
         new = self._rule("new", ["monday", "wednesday", "friday", "saturday", "sunday"], (9, 0), (17, 0))
         assert check_rule_overlap(new, existing_rules=[saved]) == (
-            "Overlaps the facility round at Apple Valley Care on Mon, Wed, Fri, Sat, Sun: "
+            "Overlaps the facility round at Juniper Ridge Care on Mon, Wed, Fri, Sat, Sun: "
             "9:00 AM \u2013 5:00 PM conflicts with 9:00 AM \u2013 5:00 PM."
         )
 
@@ -289,10 +289,10 @@ class TestEveryWeekdayIsChecked:
 
         settings.set_feature("facility_rounds", True)
         settings.set_feature("facility_rounds", False, keep_existing_overrides=False)
-        saved = self._rule("saved", ["monday"], (9, 0), (17, 0), facility_id="fac-1", facility_name="Apple Valley Care")
+        saved = self._rule("saved", ["monday"], (9, 0), (17, 0), facility_id="fac-1", facility_name="Juniper Ridge Care")
         new = self._rule("new", ["monday"], (9, 0), (17, 0))
         assert check_rule_overlap(new, existing_rules=[saved]) == (
-            "Overlaps the facility round at Apple Valley Care, hidden while Facility rounds are off in Settings, "
+            "Overlaps the facility round at Juniper Ridge Care, hidden while Facility rounds are off in Settings, "
             "on Mon: 9:00 AM \u2013 5:00 PM conflicts with 9:00 AM \u2013 5:00 PM."
         )
         # 2026-11-16 is a Monday.
@@ -306,7 +306,7 @@ class TestEveryWeekdayIsChecked:
 
         settings.set_feature("facility_rounds", True)
         settings.set_feature("facility_rounds", False, keep_existing_overrides=True)
-        saved = self._rule("saved", ["monday"], (9, 0), (17, 0), facility_id="fac-1", facility_name="Apple Valley Care")
+        saved = self._rule("saved", ["monday"], (9, 0), (17, 0), facility_id="fac-1", facility_name="Juniper Ridge Care")
         new = self._rule("new", ["monday"], (9, 0), (17, 0))
         assert check_rule_overlap(new, existing_rules=[saved]) is not None
 

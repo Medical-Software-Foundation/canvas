@@ -25,7 +25,7 @@ def _round(**overrides):
         provider_id=PROVIDER_ID,
         weekly_schedule={"tuesday": [TimeWindow(start=dt.time(8, 0), end=dt.time(12, 0))]},
         facility_id="fac-1",
-        facility_name="Apple Valley Care",
+        facility_name="Juniper Ridge Care",
         max_visits=2,
         effective_start=dt.date(2026, 11, 3),
     )
@@ -153,10 +153,10 @@ class TestLabel:
             appts.filter.return_value.annotate.return_value.values_list.return_value.first.return_value = 0
             (effect,) = round_limits.label_effects(_appt(), _round())
         assert appts.filter.call_args.kwargs == {"id": APPT_ID}
-        assert json.loads(effect.payload)["data"] == {"appointment_id": APPT_ID, "labels": ["Apple Valley Care"]}
+        assert json.loads(effect.payload)["data"] == {"appointment_id": APPT_ID, "labels": ["Juniper Ridge Care"]}
 
     def test_not_added_twice(self):
-        assert round_limits.label_effects(_appt(labels=["Apple Valley Care"]), _round()) == []
+        assert round_limits.label_effects(_appt(labels=["Juniper Ridge Care"]), _round()) == []
 
     def test_skipped_when_the_visit_already_has_three_labels(self):
         assert round_limits.label_effects(_appt(labels=["A", "B", "C"]), _round()) == []

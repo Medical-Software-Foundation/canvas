@@ -101,14 +101,14 @@ class TestFacilityItems:
         fblock = AdminBlock(provider_id="p1", id="b-fac", start=dt.datetime(2026, 9, 1, 9), end=dt.datetime(2026, 9, 1, 12),
                             facility_id="fac-1", facility_name="Pine Ridge")
         weekly_fblock = RecurringBlock(provider_id="p1", id="rb-fac", effective_end=old,
-                                       facility_id="fac-2", facility_name="Apple Valley")
+                                       facility_id="fac-2", facility_name="Juniper Ridge")
         with patch(f"{MODULE}.get_all_rules", return_value=[round_rule]), \
              patch(f"{MODULE}.get_all_blocks", return_value=[fblock]), \
              patch(f"{MODULE}.get_all_recurring_blocks", return_value=[weekly_fblock]):
             by_key = {i["key"]: i for i in list_expired(["p1"], TODAY)}
         assert (by_key["rule:r-round"]["kind"], by_key["rule:r-round"]["reason"]) == ("round", "Pine Ridge")
         assert (by_key["block:b-fac"]["kind"], by_key["block:b-fac"]["reason"]) == ("fblock", "Pine Ridge")
-        assert (by_key["recurring:rb-fac"]["kind"], by_key["recurring:rb-fac"]["reason"]) == ("fblock", "Apple Valley")
+        assert (by_key["recurring:rb-fac"]["kind"], by_key["recurring:rb-fac"]["reason"]) == ("fblock", "Juniper Ridge")
         assert by_key["recurring:rb-fac"]["facility_id"] == "fac-2"
 
 

@@ -27,7 +27,7 @@ STAFF = [
 
 FAC_A = "0d3c9f4e-5a2b-4c8d-9e1f-123456789abc"
 FAC_B = "11111111-2222-3333-4444-555555555555"
-FACILITIES = [{"id": FAC_A, "name": "Apple Valley Care"}, {"id": FAC_B, "name": "Pine Ridge Rehabilitation"}]
+FACILITIES = [{"id": FAC_A, "name": "Juniper Ridge Care"}, {"id": FAC_B, "name": "Pine Ridge Rehabilitation"}]
 
 
 def _handler(staff_id=ADMIN, json_body=None, path_params=None):
@@ -440,7 +440,7 @@ class TestProviderFacilities:
         assert facilities.get_provider_facilities() == {}
 
     def test_suggestions(self):
-        rows = [{"id": FAC_A, "name": "Apple Valley Care", "patients": 22}]
+        rows = [{"id": FAC_A, "name": "Juniper Ridge Care", "patients": 22}]
         with patch(f"{MODULE}.facility_suggestions", return_value=rows) as suggest:
             data, code = _parse(_handler(path_params={"provider_id": "prov-1"}).get_facility_suggestions()[0])
         assert code == HTTPStatus.OK

@@ -765,7 +765,7 @@ class TestRepeatingEventOccurrences:
 def _round_rule(**over):
     from provider_availability.engine.models import ProviderAvailabilityRule, TimeWindow
     import datetime as _dt
-    fields: dict[str, Any] = dict(provider_id="prov-1", location_ids=[], facility_id="fac-1", facility_name="Apple Valley Care",
+    fields: dict[str, Any] = dict(provider_id="prov-1", location_ids=[], facility_id="fac-1", facility_name="Juniper Ridge Care",
                   weekly_schedule={"tuesday": [TimeWindow(start=_dt.time(8, 0), end=_dt.time(12, 0))]})
     fields.update(over)
     return ProviderAvailabilityRule(**fields)

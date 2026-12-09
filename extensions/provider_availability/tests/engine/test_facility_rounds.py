@@ -30,7 +30,7 @@ def _round(**overrides):
         provider_id=PROVIDER_ID,
         weekly_schedule={"tuesday": [TimeWindow(start=dt.time(8, 0), end=dt.time(12, 0))]},
         facility_id="fac-1",
-        facility_name="Apple Valley Care",
+        facility_name="Juniper Ridge Care",
         max_visits=10,
         reason="Tuesday rounds",
     )
@@ -46,7 +46,7 @@ class TestRoundFields:
     def test_round_round_trips_through_a_dict(self):
         rule = _round()
         back = ProviderAvailabilityRule.from_dict(rule.to_dict())
-        assert (back.facility_id, back.facility_name, back.max_visits) == ("fac-1", "Apple Valley Care", 10)
+        assert (back.facility_id, back.facility_name, back.max_visits) == ("fac-1", "Juniper Ridge Care", 10)
         assert back.is_round is True
 
     def test_a_rule_without_a_facility_is_not_a_round(self):
@@ -97,7 +97,7 @@ class TestRoundsSwitch:
 
 class TestDrawingRounds:
     def test_round_title_names_the_facility(self):
-        assert round_title(_round()) == ROUND_TITLE_PREFIX + "Apple Valley Care"
+        assert round_title(_round()) == ROUND_TITLE_PREFIX + "Juniper Ridge Care"
         assert round_title(_round(facility_name="")) == ROUND_TITLE_PREFIX + "Facility"
 
     @patch(f"{MODULE}.round_location_ids", return_value=["primary-loc"])
@@ -118,7 +118,7 @@ class TestDrawingRounds:
 
         assert mock_round_locs.call_args_list[0].args == (PROVIDER_ID,)
         assert [c.args[1] for c in mock_get_cal.call_args_list] == ["primary-loc"]
-        assert _titles(effects) == [ROUND_TITLE_PREFIX + "Apple Valley Care"]
+        assert _titles(effects) == [ROUND_TITLE_PREFIX + "Juniper Ridge Care"]
 
     @patch(f"{MODULE}.round_location_ids", return_value=[])
     def test_a_round_with_nowhere_to_book_draws_nothing(self, _locs):
@@ -206,7 +206,7 @@ class TestRoundsSwitchOffFlow:
         assert result["columns"] == ["Facility", "Days", "Visits per round"]
         assert result["total"] == 2
         assert result["providers"][0]["rows"] == [
-            ["Apple Valley Care", "Tue", "Up to 10"],
+            ["Juniper Ridge Care", "Tue", "Up to 10"],
             ["Cedar Hollow", "Tue", "No limit"],
         ]
 

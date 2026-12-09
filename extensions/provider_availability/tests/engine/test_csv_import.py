@@ -435,7 +435,7 @@ def test_generate_template_csv_round_trips():
 
 # -- facility rounds ----------------------------------------------------------
 
-FACILITY_MAP = {"sunrise terrace": "fac-1", "apple valley care": "fac-2"}
+FACILITY_MAP = {"sunrise terrace": "fac-1", "juniper ridge care": "fac-2"}
 
 
 def _round_row(**over):
@@ -481,7 +481,7 @@ def test_build_round_without_a_limit():
 
 
 def test_build_rounds_at_different_facilities_stay_separate():
-    rows = [ValidRow(2, _round_row()), ValidRow(3, _round_row(facility="Apple Valley Care", day="tuesday"))]
+    rows = [ValidRow(2, _round_row()), ValidRow(3, _round_row(facility="Juniper Ridge Care", day="tuesday"))]
     records, _ = build_records(rows, VALID_STAFF, LOCATION_MAP, VISIT_MAP, FACILITY_MAP)
     assert sorted(r["facility_id"] for r in records) == ["fac-1", "fac-2"]
 
@@ -505,6 +505,6 @@ def test_build_round_while_rounds_are_off_is_an_error():
 
 
 def test_validate_round_row_takes_one_facility():
-    assert validate_row(_round_row(facility="Sunrise Terrace|Apple Valley Care")) == [
+    assert validate_row(_round_row(facility="Sunrise Terrace|Juniper Ridge Care")) == [
         "facility must name one facility; add a row for each facility"
     ]

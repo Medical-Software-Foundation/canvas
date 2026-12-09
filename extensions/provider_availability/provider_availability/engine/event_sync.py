@@ -74,7 +74,7 @@ DAY_TO_DAYS_OF_WEEK: dict[str, DaysOfWeek] = {
 EVENT_LAYOUT_VERSION = 3
 
 AVAILABILITY_TITLE = "Available"
-# Facility rounds are availability too, titled with the facility: "Facility round: Apple Valley Care".
+# Facility rounds are availability too, titled with the facility: "Facility round: Juniper Ridge Care".
 ROUND_TITLE_PREFIX = "Facility round: "
 # Admin calendar block over a facility round at its visit limit (engine/round_limits.py).
 ROUND_FULL_TITLE = "Round full"
