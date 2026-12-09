@@ -175,6 +175,13 @@ Each row is validated for format and required fields, then the staff key is chec
 | `OnAppointmentRescheduled` | Protocol | Updates buffer events when appointment is rescheduled |
 | `OnAppointmentCanceled` | Protocol | Removes buffer events when appointment is canceled |
 | `OnAppointmentRestored` | Protocol | Redraws buffer events when a canceled appointment is restored |
+| `CopySettingsOnInstall` | Protocol | On install and update, copies settings saved only in the cache (before 0.28.0) into the custom data table. It writes the plugin's own table directly, since custom data has no effect to write through |
+| `OnRoundVisitCreated` | Protocol | Labels a visit booked in a facility round, and blocks the round with `Round full` when it reaches its visit limit |
+| `OnRoundVisitRescheduled` | Protocol | Recounts the round a visit left and the round it moved to |
+| `OnRoundVisitCanceled` | Protocol | Removes `Round full` when a canceled visit frees a place |
+| `OnRoundVisitRestored` | Protocol | Recounts a round when a canceled visit is restored |
+| `OnRoundVisitUpdated` | Protocol | Recounts rounds when a visit is edited in place or entered in error |
+| `SlotAvailabilityProvider` | Protocol | Turned off: returns no slots. Slot search results can only add slots, so buffers are enforced by blocking events instead |
 
 ### When something fails in the background
 
@@ -268,7 +275,7 @@ FROM logstash-* | WHERE @timestamp >= NOW() - 24 hours AND MATCH(syslog5424_msg,
 | Secret | Purpose |
 |--------|---------|
 | `simpleapi-api-key` | API key for ProvisionAPI authentication |
-| `allowed-staff-keys` | Comma-separated staff UUIDs who are always admins, on top of the admins picked in Settings. Dashed or undashed UUIDs both work. Empty, before any admins are picked, makes every staff member an admin (first setup). See Access control. |
+| `allowed-staff-keys` | Comma-separated staff UUIDs who are always admins, on top of the admins picked in Settings. Dashed or undashed UUIDs both work. Until admins are picked in Settings, only these staff and Canvas Support are admins. See Access control. |
 
 ### Data Model
 

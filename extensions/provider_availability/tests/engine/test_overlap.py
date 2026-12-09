@@ -297,7 +297,9 @@ class TestEveryWeekdayIsChecked:
         )
         # 2026-11-16 is a Monday.
         ovr = DateOverride(date=date(2026, 11, 16), time_windows=[TimeWindow(start=time(9, 0), end=time(12, 0))])
-        assert "hidden while Facility rounds are off" in check_override_overlap(new, ovr, existing_rules=[saved])
+        message = check_override_overlap(new, ovr, existing_rules=[saved])
+        assert message is not None
+        assert "hidden while Facility rounds are off" in message
 
     def test_kept_rounds_still_block(self):
         from provider_availability.engine import settings

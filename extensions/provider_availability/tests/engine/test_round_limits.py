@@ -434,9 +434,10 @@ def test_recheck_full_effects_reads_one_providers_blocks():
     evt = SimpleNamespace(id="full-1", starts_at=ROUND_START, ends_at=ROUND_END)
     with patch(f"{MODULE}._full_events", return_value=[evt]) as full, \
          patch(f"{MODULE}._stale_full_effects", return_value=["fx"]) as stale:
-        assert round_limits.recheck_full_effects(PROVIDER_ID, {"c"}) == ["fx"]
+        counted = {("cal-1", ROUND_START, ROUND_END)}
+        assert round_limits.recheck_full_effects(PROVIDER_ID, counted) == ["fx"]
     assert full.mock_calls == [call(PROVIDER_ID)]
-    assert stale.mock_calls == [call(PROVIDER_ID, [("full-1", ROUND_START, ROUND_END)], {"c"})]
+    assert stale.mock_calls == [call(PROVIDER_ID, [("full-1", ROUND_START, ROUND_END)], counted)]
 
 
 class TestVisitNotes:
@@ -449,8 +450,10 @@ class TestVisitNotes:
         eie = _appt()
         eie.entered_in_error_id = 4
         with patch(f"{MODULE}.get_rules_for_provider", return_value=[_round()]):
-            assert round_limits.visit_note(eie)["countable"] is False
-            assert round_limits.visit_note(_appt(status="cancelled"))["countable"] is False
+            entered_in_error = round_limits.visit_note(eie)
+            cancelled = round_limits.visit_note(_appt(status="cancelled"))
+        assert entered_in_error is not None and entered_in_error["countable"] is False
+        assert cancelled is not None and cancelled["countable"] is False
 
     def test_no_note_without_a_round(self):
         with patch(f"{MODULE}.get_rules_for_provider", return_value=[ProviderAvailabilityRule(provider_id=PROVIDER_ID)]):

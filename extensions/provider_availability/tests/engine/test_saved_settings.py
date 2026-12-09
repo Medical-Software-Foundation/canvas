@@ -86,8 +86,13 @@ class TestNeverSavedMarker:
         cache.set(FEATURES_KEY, {"holds": False})
         renewed = []
         real_set = cache.set
-        cache.set = lambda key, value, timeout_seconds=None: (renewed.append(key), real_set(key, value, timeout_seconds))
-        with patch("provider_availability.engine.storage._get_cache", return_value=cache):
+
+        def recording_set(key, value, timeout_seconds=None):
+            renewed.append(key)
+            real_set(key, value, timeout_seconds)
+
+        with patch("provider_availability.engine.storage._get_cache", return_value=cache), \
+             patch.object(cache, "set", side_effect=recording_set):
             refresh_all_ttls()
         assert FEATURES_KEY in renewed
         assert ACCESS_KEY not in renewed
@@ -123,8 +128,13 @@ class TestSavesBuildOnTheTable:
 
         cache = FakeCache()
         real_set = cache.set
-        cache.set = lambda key, value, timeout_seconds=None: (events.append("cache"), real_set(key, value, timeout_seconds))
-        with patch("provider_availability.engine.storage._atomic", side_effect=locked):
+
+        def recording_set(key, value, timeout_seconds=None):
+            events.append("cache")
+            real_set(key, value, timeout_seconds)
+
+        with patch("provider_availability.engine.storage._atomic", side_effect=locked), \
+             patch.object(cache, "set", side_effect=recording_set):
             storage.update_setting(cache, ACCESS_KEY, lambda v: {**v, "default_access": "none"}, {})
         assert events == ["lock", "cache", "unlock"]
         assert saved_settings.rows[ACCESS_KEY] == {"default_access": "none"}

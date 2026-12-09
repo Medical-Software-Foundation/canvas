@@ -56,6 +56,12 @@ class TestAdmins:
         assert Access.for_staff(ADMIN, secrets).is_admin is True
         assert Access.for_staff(OTHER, secrets).is_admin is False
 
+    def test_secret_keys_match_dashed_or_undashed(self, settings_cache):
+        undashed = TEAM.replace("-", "")
+        # Operators paste dashed keys; Canvas sends undashed ones, and the other way round.
+        assert Access.for_staff(undashed, {"allowed-staff-keys": TEAM}).is_admin is True
+        assert Access.for_staff(TEAM, {"allowed-staff-keys": f" {OTHER} , {undashed} "}).is_admin is True
+
     def test_role_and_secret_both_count(self, settings_cache, directory):
         settings.set_admins([ROLE.lower()], [])
         secrets = {"allowed-staff-keys": OTHER}
