@@ -1308,8 +1308,10 @@ function showMsg(msg, type) {
   const alertHtml = '<div class="alert alert-' + type + '"><span>' + _escHtml(msg) + '</span>' + dismissBtn + '</div>';
   const elTop = document.getElementById('status-msg');
   const elBot = document.getElementById('status-msg-bottom');
-  if (elTop) elTop.innerHTML = alertHtml;
-  if (elBot) elBot.innerHTML = alertHtml;
+  // Shown once: at the top when the top of the page is in view, otherwise at the bottom.
+  const topInView = !!elTop && elTop.getBoundingClientRect().bottom > 0;
+  if (elTop) elTop.innerHTML = topInView || !elBot ? alertHtml : '';
+  if (elBot) elBot.innerHTML = topInView && elTop ? '' : alertHtml;
   const timeout = type === 'error' ? 10000 : 4000;
   clearTimeout(showMsg._timer);
   showMsg._timer = setTimeout(dismissMsg, timeout);
@@ -3254,7 +3256,9 @@ function deleteRuleDays(providerId, ruleId, daysToRemove, ruleJsonStr) {
 
   var msg = isSingleEvent
     ? 'Delete this availability event?'
-    : 'This will delete the entire weekly schedule. To remove individual days, use Edit instead.';
+    : rule.recurrence_frequency === 'daily'
+      ? 'This will delete the entire daily schedule. To change it, use Edit instead.'
+      : 'This will delete the entire weekly schedule. To remove individual days, use Edit instead.';
   showConfirm(msg, function() { doDeleteRule(providerId, ruleId); });
 }
 

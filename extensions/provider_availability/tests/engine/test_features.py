@@ -168,7 +168,10 @@ class TestAffectedItems:
         ]
 
     def test_timezones_list_providers_who_would_move(self):
-        with patch(f"{MOD}.get_all_provider_timezones", return_value={P1: "US/Pacific", "x" * 32: "US/Eastern"}), \
+        # "y" kept a stored timezone after losing its schedulable role, so it is not listed.
+        stored = {P1: "US/Pacific", "x" * 32: "US/Eastern", "y" * 32: "US/Central"}
+        with patch(f"{MOD}.get_all_provider_timezones", return_value=stored), \
+             patch(f"{MOD}.get_schedulable_provider_ids", return_value={P1, "x" * 32}), \
              patch(f"{MOD}.get_practice_timezone", return_value="US/Eastern"), \
              patch(f"{MOD}.get_provider_displays", return_value={P1: {"name": "Pat One"}}):
             result = features.affected_items("provider_timezones", NOW)

@@ -252,8 +252,10 @@ def affected_items(feature: str, now: dt.datetime | None = None) -> dict[str, An
     by_provider: dict[str, list[list[str]]] = {}
     if feature == "provider_timezones":
         practice = get_practice_timezone()
+        # Only providers the plugin shows; a stored timezone can outlive a provider's schedulable role.
+        listed = get_schedulable_provider_ids()
         for pid, tz_name in get_all_provider_timezones().items():
-            if tz_name and tz_name != practice:
+            if tz_name and tz_name != practice and pid in listed:
                 by_provider[pid] = [[tz_name, practice]]
     else:
         scheduled = _providers_with_schedules()

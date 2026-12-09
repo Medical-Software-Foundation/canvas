@@ -345,9 +345,15 @@
     return list;
   }
 
+  // Two roles can share a name (Physician for MD and DO), so a shared name shows its code.
+  function roleLabel(r) {
+    var name = r.name || r.code;
+    var twins = (state.roles || []).filter(function (x) { return (x.name || x.code) === name; }).length;
+    return twins > 1 ? name + ' (' + r.code + ')' : name;
+  }
   function roleName(code) {
     var r = (state.roles || []).find(function (x) { return x.code === code; });
-    return (r && r.name) || (state.admin_role_names || {})[code] || code;
+    return (r && roleLabel(r)) || (state.admin_role_names || {})[code] || code;
   }
 
   function drawAccess() {
@@ -398,7 +404,7 @@
     $('set-admin-editor').innerHTML = '<div class="gedit"><div class="ax-cf-title" style="margin-bottom:4px">Edit admins</div>' +
       '<label class="ax-lbl">Roles</label><div class="pick" data-pick="admrole">' + roles.map(function (r) {
         return '<label class="ax-check"><input type="checkbox" value="' + esc(r.code) + '"' + ((a.admin_role_codes || []).indexOf(r.code) >= 0 ? ' checked' : '') + '>' +
-          esc(r.name || r.code) + ' <span class="note" style="display:inline;margin:0">' + esc(plural(r.staff_count, 'person', 'people')) + '</span></label>';
+          esc(roleLabel(r)) + ' <span class="note" style="display:inline;margin:0">' + esc(plural(r.staff_count, 'person', 'people')) + '</span></label>';
       }).join('') + '</div>' +
       '<label class="ax-lbl">People</label>' + pickerHtml('admstaff', state.staff || [], a.admin_staff_ids || []) +
       '<div class="save-row"><span class="status" id="set-adm-status"></span><button type="button" class="btn" id="set-adm-cancel">Cancel</button><button type="button" class="btn btn-primary" id="set-adm-save">Save admins</button></div></div>';
