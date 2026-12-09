@@ -187,10 +187,6 @@
         {"name": "simpleapi-api-key", "sensitive": true},
         {"name": "allowed-staff-keys", "sensitive": false}
     ],
-    "secrets": [
-        "simpleapi-api-key",
-        "allowed-staff-keys"
-    ],
     "custom_data": {
         "namespace": "canvas_medical__provider_availability",
         "access": "read_write"
