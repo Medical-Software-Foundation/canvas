@@ -297,7 +297,7 @@ def _combined_status(freshness_by_pair, pairs, keep_red=frozenset()):
     return expired[0] if expired else {}
 
 
-def decline_keeps_due(patient_id, definition, reason, decided_on):
+def decline_keeps_due(patient_id, definition, reason, decided_on, keep_red=None):
     """Whether a decline about to be recorded leaves ``definition`` still due, by the
     same rule as the red button: computed across its equivalence set with this
     decline counted as the newest record on its own coding (the decline date check
@@ -307,16 +307,11 @@ def decline_keeps_due(patient_id, definition, reason, decided_on):
         return False
     pairs = _satisfying_pairs(definition)
     freshness = accepted_status_pairs(patient_id, pairs)
-    own = (definition.system or "", definition.code or "")
-    freshness[own] = {
-        "status": "declined",
-        "reason": reason["display"],
-        "reason_key": reason_key(reason["system"], reason["code"], reason["display"]),
-        # Recorded now, so newer than anything else dated the same day.
-        "order": (decided_on.isoformat(), "\uffff"),
-    }
-    keep_red = keep_red_reason_keys()
-    return _kept_red(_combined_status(freshness, pairs | {own}, keep_red), keep_red)
+    pending = pending_decision(definition, decided_on, declined=True, reason=reason)
+    freshness.update(pending)
+    if keep_red is None:
+        keep_red = keep_red_reason_keys()
+    return _kept_red(_combined_status(freshness, pairs | set(pending), keep_red), keep_red)
 
 
 def consent_records(patient_id):
@@ -440,7 +435,7 @@ def signature_label(signed_on_device, signed_with):
     return SIGNED_WITH_LABELS.get(signed_with or "", "Signed on this device")
 
 
-def _picker_item(d, info, is_active, keep_red=frozenset()):
+def _picker_item(d, info, is_active, keep_red=frozenset(), equivalent_on_file=False):
     """Build one picker payload dict for a definition + its most-recent on-file
     ``info``. Drives the hub's action rows (Required / Optional) and the red chart
     button; the read-only "On File" history is built separately from
@@ -481,10 +476,13 @@ def _picker_item(d, info, is_active, keep_red=frozenset()):
         # A decline whose reason the practice keeps red: still due, so it counts
         # in the Required number and keeps the button red and the banner on.
         "keeps_due": bool(d.required and _kept_red(info, keep_red)),
+        # An equivalent consent is accepted, so a decline of this one still leaves it
+        # settled: the decline step says the button clears.
+        "equivalent_on_file": bool(equivalent_on_file),
     }
 
 
-def picker_items(patient_id):
+def picker_items(patient_id, keep_red=None, pending=None):
     """Build the *action* payload the picker renders: one dict per active
     (recordable) definition, with its most-recent on-file status. This drives the
     Required / Optional sections and the red chart button (``needs_any``).
@@ -497,19 +495,79 @@ def picker_items(patient_id):
 
     The read-only "On File" history is built separately (see ``consent_records``),
     so recorded consents — including repeats and consents on codings the plugin
-    doesn't manage — are listed there rather than here."""
+    doesn't manage — are listed there rather than here.
+
+    ``keep_red`` is the kept-red reason set when the caller already has it.
+    ``pending`` is ``pending_decision()`` for a consent recorded in this request."""
     active = active_definitions()
     all_pairs = set()
     for d in active:
         all_pairs |= _satisfying_pairs(d)
     freshness = accepted_status_pairs(patient_id, all_pairs)
-    keep_red = keep_red_reason_keys()
-    return [
-        _picker_item(
-            d, _combined_status(freshness, _satisfying_pairs(d), keep_red), True, keep_red
+    if pending:
+        freshness.update(pending)
+    if keep_red is None:
+        keep_red = keep_red_reason_keys()
+    items = []
+    for d in active:
+        pairs = _satisfying_pairs(d)
+        own = _own_pair(d)
+        equivalent_on_file = any(
+            (freshness.get(p) or {}).get("status") == "active" for p in pairs if p != own
         )
-        for d in active
+        items.append(
+            _picker_item(
+                d, _combined_status(freshness, pairs, keep_red), True, keep_red,
+                equivalent_on_file,
+            )
+        )
+    return items
+
+
+def _own_pair(definition):
+    return (getattr(definition, "system", "") or "", getattr(definition, "code", "") or "")
+
+
+def pending_decision(definition, decided_on, declined=False, reason=None):
+    """``{pair: info}`` for a consent recorded in this request but not yet readable
+    (Canvas applies the decline effect after the response), shaped like
+    ``accepted_status_pairs`` values and counted as the newest record on its own
+    coding. ``reason`` is a decline's rejection coding, when it has one."""
+    order = (decided_on.isoformat(), "\uffff")  # recorded now: newest that day
+    if not declined:
+        info = {"status": "active", "reason": "", "reason_key": None, "order": order}
+    else:
+        info = {
+            "status": "declined",
+            "reason": reason["display"] if reason else "",
+            "reason_key": (
+                reason_key(reason["system"], reason["code"], reason["display"]) if reason else None
+            ),
+            "order": order,
+        }
+    return {_own_pair(definition): info}
+
+
+# The fields of a picker item that change when a consent is recorded.
+STATUS_FIELDS = (
+    "code", "system", "status", "on_file", "reason", "ineligible", "keeps_due",
+    "equivalent_on_file", "effective_date", "expiration_date",
+)
+
+
+def consent_statuses(patient_id, pending=None, keep_red=None):
+    """Every active consent's status after a recording, so the window updates the
+    consents an equivalent settles or reopens, not only the one just recorded."""
+    return [
+        {k: item.get(k) for k in STATUS_FIELDS}
+        for item in picker_items(patient_id, keep_red=keep_red, pending=pending)
     ]
+
+
+def keep_red_from_codings(codings):
+    """The kept-red ``reason_key`` set from ``decline_options()["codings"]``, so a
+    caller that already has them doesn't read the settings again."""
+    return {_coding_key(c) for c in codings if c.get("keep_red")}
 
 
 def is_required_and_due(item):

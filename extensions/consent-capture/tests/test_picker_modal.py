@@ -127,3 +127,27 @@ class TestBuildPickerModal:
         assert json.loads(context["decline_json"]) == {
             "reasons": options["reasons"], "ineligible": options["ineligible"],
         }
+
+
+class TestPickerModalReadsReasonsOnce:
+    def test_kept_red_reasons_come_from_the_decline_reasons(self):
+        decline = {
+            "codings": [
+                {"system": "INTERNAL", "code": "refused", "display": "Refused", "keep_red": True},
+                {"system": "INTERNAL", "code": "unable", "display": "Unable", "keep_red": False},
+            ],
+            "reasons": [], "ineligible": None,
+        }
+        with patch(f"{MODULE}.decline_options", return_value=decline) as mock_decline, patch(
+            f"{MODULE}.picker_items", return_value=[]
+        ) as mock_items, patch(f"{MODULE}.consent_records", return_value=[]), patch(
+            f"{MODULE}.Patient"
+        ) as mock_patient, patch(f"{MODULE}.is_consent_admin", return_value=False), patch(
+            f"{MODULE}.render_to_string", return_value="x"
+        ) as mock_render, patch(f"{MODULE}.log"):
+            mock_patient.objects.filter.return_value.values_list.return_value.first.return_value = None
+            build_picker_modal("p1", "s1", {})
+        assert len(mock_decline.mock_calls) == 1
+        assert mock_items.mock_calls[0].kwargs == {"keep_red": {("INTERNAL", "refused", "")}}
+        context = mock_render.mock_calls[0].args[1]
+        assert json.loads(context["decline_json"]) == {"reasons": [], "ineligible": None}

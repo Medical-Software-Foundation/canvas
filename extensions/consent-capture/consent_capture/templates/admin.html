@@ -403,7 +403,7 @@
           <div class="capgroup">
             <div class="trow"><div class="tmain" style="cursor:default"><div class="tt">Reasons staff can choose</div><div class="td">Check the reasons staff can choose when they decline a consent. To add a reason, add a coding under <b>Patient consent rejection codings</b> in admin settings.</div>
               <div class="acc-opts" id="reasonOpts"></div><div class="td" id="ineligibleHint" style="margin-top:10px"></div></div></div>
-            <div class="trow"><div class="tmain" style="cursor:default"><div class="tt">Keep the Consents button red</div><div class="td">A required consent declined for a checked reason keeps the <b>Consents</b> button red and the banner on the chart until consent is recorded. A decline for an unchecked reason clears both. A reason with no code that is renamed in admin settings needs to be checked again.</div>
+            <div class="trow"><div class="tmain" style="cursor:default"><div class="tt">Keep the Consents button red</div><div class="td">A required consent declined for a checked reason keeps the <b>Consents</b> button red and the banner on the chart until consent is recorded. A decline for an unchecked reason clears both. A reason with no code that is renamed in admin settings needs to be checked again. After saving a change, select <b>Refresh Consent Banners</b> (the flag icon) so patients who already declined match.</div>
               <div class="acc-opts" id="keepRedOpts"></div><div class="td" id="keepRedHint" style="margin-top:10px"></div></div></div>
           </div>
         </div>
@@ -915,7 +915,11 @@
     function isKeptRed(c) { return ps.form.keep_red_reasons.some(function (r) { return sameCoding(r, c); }); }
     function renderKeepRedOpts() {
       var box = el('keepRedOpts'); box.innerHTML = '';
-      var list = DECLINE_CODINGS.filter(function (c) { return !c.ineligible; });
+      // Every coding named Ineligible (capitals and outer spaces ignored, as the server
+      // matches it), not only the first: the server never keeps an Ineligible one red.
+      var list = DECLINE_CODINGS.filter(function (c) {
+        return !c.ineligible && String(c.display || '').trim().toLowerCase() !== 'ineligible';
+      });
       if (!list.length) box.appendChild(mk('span', 'td', 'No rejection codings are set up yet.'));
       list.forEach(function (c) {
         var lab = document.createElement('label'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = isKeptRed(c);

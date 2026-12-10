@@ -21,6 +21,7 @@ from consent_capture.service import (
     consent_records,
     decline_options,
     is_consent_admin,
+    keep_red_from_codings,
     picker_items,
     practice_settings,
 )
@@ -53,7 +54,9 @@ def build_picker_modal(patient_id, staff_id, secrets):
     ``effect.apply()``). ``is_admin`` gates the in-modal Settings gear for the
     logged-in staff; ``secrets`` supplies the ``CONSENT_ADMIN_USERS`` allow-list.
     """
-    items = picker_items(patient_id)
+    decline = decline_options()
+    # The kept-red reasons come with the decline reasons, so they're read once.
+    items = picker_items(patient_id, keep_red=keep_red_from_codings(decline["codings"]))
     records = consent_records(patient_id)
     patient_name, patient_dob = _patient_name_dob(patient_id)
     admin_users = (secrets or {}).get("CONSENT_ADMIN_USERS", "")
@@ -75,9 +78,7 @@ def build_picker_modal(patient_id, staff_id, secrets):
             "method_options_json": json.dumps(list(METHOD_OPTIONS)),
             "practice_json": json.dumps(practice_settings()),
             # Reasons for declining, and the Ineligible coding when it's offered.
-            "decline_json": json.dumps(
-                {k: v for k, v in decline_options().items() if k != "codings"}
-            ),
+            "decline_json": json.dumps({k: v for k, v in decline.items() if k != "codings"}),
             # Letters the PDF can't print even folded; the signing screen checks names
             # against the same list the server uses.
             "no_fold": latin_letters_without_plain_form(),

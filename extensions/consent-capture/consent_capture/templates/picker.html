@@ -1326,7 +1326,7 @@
       if (documentBase64) payload.document_pdf = documentBase64;
       postJSON(COLLECT_URL, payload).then(function (data) {
         ui.primary.disabled = false; ui.back.disabled = false; ui.primary.textContent = lbl;
-        if (data && data.ok) { stopCamera(); releaseCapture(CAP); afterRecorded(W.index, data.preview || {}, false); showReceipt(RECORDS[0]); }
+        if (data && data.ok) { stopCamera(); releaseCapture(CAP); afterRecorded(W.index, data.preview || {}, false, data.consents); showReceipt(RECORDS[0]); }
         else ui.setMsg((data && data.error) || 'Could not record consent.', true);
       }).catch(function () { ui.primary.disabled = false; ui.back.disabled = false; ui.primary.textContent = lbl; ui.setMsg('Could not reach the server. Please try again.', true); });
     }
@@ -1348,7 +1348,19 @@
     }
     // Reflect a just-recorded consent in the list and On file without a reload.
     // Canvas keeps one consent per coding, so a new recording replaces the old row.
-    function afterRecorded(index, pv, declined) {
+    // Every consent's status after a recording, from the server: one consent's decline
+    // or acceptance can settle or reopen an equivalent, so the Required count and
+    // tags match the chart button.
+    var STATUS_KEYS = ['status', 'on_file', 'reason', 'ineligible', 'keeps_due', 'equivalent_on_file', 'effective_date', 'expiration_date'];
+    function applyStatuses(list) {
+      (list || []).forEach(function (st) {
+        CONSENTS.forEach(function (c) {
+          if (c.code !== st.code || (c.system || '') !== (st.system || '')) return;
+          STATUS_KEYS.forEach(function (k) { if (k in st) c[k] = st[k]; });
+        });
+      });
+    }
+    function afterRecorded(index, pv, declined, statuses) {
       var c = CONSENTS[index];
       c.status = declined ? 'declined' : 'on_file'; c.on_file = !declined;
       c.reason = declined ? (pv.reason || '') : ''; c.ineligible = !!(declined && pv.ineligible);
@@ -1364,6 +1376,7 @@
         reason: declined ? (pv.reason || '') : '', ineligible: !!(declined && pv.ineligible),
         keeps_due: !!(declined && pv.keeps_due)
       });
+      applyStatuses(statuses);
     }
     function showReceipt(rec) {
       renderDoneReceipt(rec);
@@ -1467,7 +1480,8 @@
     // The note under the decline step: what recording this outcome does to the button.
     function fillDeclineNote(nt, D, c) {
       nt.textContent = '';
-      var keepRed = D.outcome === 'declined' && c.required && !!(reasonByKey(D.reason) || {}).keep_red;
+      // An accepted equivalent settles the consent, so a decline of this one clears it too.
+      var keepRed = D.outcome === 'declined' && c.required && !c.equivalent_on_file && !!(reasonByKey(D.reason) || {}).keep_red;
       if (keepRed) {
         nt.appendChild(document.createTextNode("Recorded as declined on the patient's chart. The "));
         nt.appendChild(el('b', null, 'Consents'));
@@ -1501,7 +1515,7 @@
       };
       postJSON(DECLINE_URL, payload).then(function (data) {
         $('nextBtn').disabled = false; $('backBtn').disabled = false; $('nextBtn').textContent = lbl;
-        if (data && data.ok) { afterRecorded(W.index, data.preview || {}, true); showReceipt(RECORDS[0]); }
+        if (data && data.ok) { afterRecorded(W.index, data.preview || {}, true, data.consents); showReceipt(RECORDS[0]); }
         else setMsg((data && data.error) || 'Could not record this.', true);
       }).catch(function () { $('nextBtn').disabled = false; $('backBtn').disabled = false; $('nextBtn').textContent = lbl; setMsg('Could not reach the server. Please try again.', true); });
     }
@@ -2657,7 +2671,7 @@
             signed_date: (it.signedAt || {}).date || localDateISO(), signed_time: (it.signedAt || {}).time || localTimeStr(), signed_tz: (it.signedAt || {}).tz || localTZ() };
         }
         postJSON(declined ? DECLINE_URL : COLLECT_URL, payload).then(function (data) {
-          if (data && data.ok) { it.recorded = true; it.error = ''; it.preview = data.preview || {}; afterRecorded(it.idx, it.preview, declined); }
+          if (data && data.ok) { it.recorded = true; it.error = ''; it.preview = data.preview || {}; afterRecorded(it.idx, it.preview, declined, data.consents); }
           else it.error = (data && data.error) || 'Could not record this consent.';
           REC.done++; next();
         }).catch(function () { it.error = 'Could not reach the server. Please try again.'; REC.done++; next(); });

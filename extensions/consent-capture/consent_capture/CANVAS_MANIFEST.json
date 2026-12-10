@@ -40,7 +40,7 @@
                 "description": "Adds a red profile banner alert when the patient has a required consent still due (not on file, or declined for a reason the practice keeps red), and removes it once none is due.",
                 "data_access": {
                     "event": "",
-                    "read": ["Patient", "PatientConsent"],
+                    "read": ["Patient", "PatientConsent", "PatientConsentRejectionCoding"],
                     "write": []
                 }
             }

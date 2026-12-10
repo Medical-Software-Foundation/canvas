@@ -75,16 +75,19 @@ from consent_capture.service import (
     clean_decline_reasons,
     clean_keep_red_reasons,
     clean_practice_settings,
+    consent_statuses,
     decline_keeps_due,
     decline_options,
     definition_by_code,
     expiration_date_for,
     is_consent_admin,
     is_ineligible_display,
+    keep_red_from_codings,
     normalize_staff_id,
-    reason_key,
     patients_missing_required,
+    pending_decision,
     practice_settings,
+    reason_key,
     save_decline_reasons,
     save_keep_red_reasons,
     save_practice_settings,
@@ -365,6 +368,15 @@ def _fhir_access_token(fumage_url, client_id, client_secret):
     )
     resp.raise_for_status()
     return (resp.json() or {}).get("access_token", "")
+
+
+def _record_date(today):
+    """The recording's date from the browser's local day, or the server's day when it
+    can't be read."""
+    try:
+        return date.fromisoformat(today)
+    except (TypeError, ValueError):
+        return datetime.now(timezone.utc).date()
 
 
 def _decline_date(today, patient_id, definition):
@@ -878,6 +890,11 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                             bool(device), device["signed_with"] if device else ""
                         ),
                     },
+                    # Every consent's status after this one, which can settle an
+                    # equivalent.
+                    "consents": consent_statuses(
+                        patient_id, pending_decision(definition, _record_date(today))
+                    ),
                 },
                 status_code=HTTPStatus.OK,
             )
@@ -933,7 +950,12 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
 
         ineligible = reason is not None and is_ineligible_display(reason["display"])
         # Read before the decline is written, with the decline counted as the newest.
-        keeps_due = decline_keeps_due(patient_id, definition, reason, decided_on)
+        keep_red = keep_red_from_codings(options["codings"])
+        keeps_due = decline_keeps_due(patient_id, definition, reason, decided_on, keep_red)
+        statuses = consent_statuses(
+            patient_id, pending_decision(definition, decided_on, declined=True, reason=reason),
+            keep_red,
+        )
         outcome = "Ineligible" if ineligible else "Declined"
         # Nobody declined an Ineligible consent: no party and no capacity statement.
         consented_by = "" if ineligible else ctx["consented_by"]
@@ -1042,6 +1064,9 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                         # The same rule as the button, across equivalent consents.
                         "keeps_due": keeps_due,
                     },
+                    # Every consent's status after this decline, which can settle or
+                    # reopen an equivalent.
+                    "consents": statuses,
                 },
                 status_code=HTTPStatus.OK,
             ),

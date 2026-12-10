@@ -38,6 +38,13 @@ def _no_expiration_lookup():
     with patch(f"{MODULE}.expiration_date_for", return_value="") as mock_exp:
         yield mock_exp
 
+
+@pytest.fixture(autouse=True)
+def _statuses():
+    """Recording returns every consent's status; tests that don't check it get none."""
+    with patch(f"{MODULE}.consent_statuses", return_value=[]) as mock_statuses:
+        yield mock_statuses
+
 # A minimal valid PDF (magic header) as base64, for the Written-document path.
 _PDF_BYTES = b"%PDF-1.4\n%%EOF\n"
 _PDF_B64 = base64.b64encode(_PDF_BYTES).decode("ascii")
@@ -2006,9 +2013,14 @@ class TestDecline:
         # keeps_due comes from the same rule as the button (across equivalents), read
         # before the decline is written, with this decline's date.
         kept = dict(REFUSED, keep_red=True)
-        options = {"codings": [], "reasons": [kept, dict(UNABLE, keep_red=False)], "ineligible": None}
+        unable = dict(UNABLE, keep_red=False)
+        options = {"codings": [kept, unable], "reasons": [kept, unable], "ineligible": None}
         defn = _defn(required=True)
-        with patch(f"{MODULE}.decline_keeps_due", return_value=True) as mock_due:
+        statuses = [{"code": "universal", "status": "declined", "keeps_due": True}]
+        keep = {("INTERNAL", "refused", "")}
+        with patch(f"{MODULE}.decline_keeps_due", return_value=True) as mock_due, patch(
+            f"{MODULE}.consent_statuses", return_value=statuses
+        ) as mock_statuses:
             result, _, _, _ = self._run(
                 {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
                  "reason_system": "INTERNAL", "reason_code": "refused", "reason_display": "Refused"}, options,
@@ -2016,7 +2028,14 @@ class TestDecline:
             )
         assert result[0].content["ok"] is True
         assert result[0].content["preview"]["keeps_due"] is True
-        assert mock_due.mock_calls == [call("patient-1", defn, kept, date(2026, 10, 22))]
+        # The kept-red set comes from the reasons already loaded, not a second read.
+        assert mock_due.mock_calls == [call("patient-1", defn, kept, date(2026, 10, 22), keep)]
+        # Every consent's status comes back, with this decline counted as the newest.
+        assert result[0].content["consents"] == statuses
+        pending = mock_statuses.mock_calls[0].args[1]
+        assert mock_statuses.mock_calls[0].args[0] == "patient-1" and mock_statuses.mock_calls[0].args[2] == keep
+        assert list(pending.values())[0]["status"] == "declined"
+        assert list(pending.values())[0]["reason_key"] == ("INTERNAL", "refused", "")
 
     def test_decline_kept_red_settled_by_equivalent_clears(self):
         # An accepted equivalent settles it, so the done screen matches the gray button.
@@ -2506,3 +2525,11 @@ class TestDeclineCodingError:
         a, b = self._counts(1, 1)
         with a, b:
             assert "consent's coding" in _decline_coding_error(_defn(code="", display=""), None)
+
+
+class TestRecordDate:
+    def test_parses_or_falls_back(self):
+        from consent_capture.handlers.consent_api import _record_date
+        assert _record_date("2026-12-09") == date(2026, 12, 9)
+        assert isinstance(_record_date("not a date"), date)
+        assert isinstance(_record_date(None), date)

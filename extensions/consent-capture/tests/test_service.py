@@ -1318,3 +1318,74 @@ class TestNewestDeclineAcrossEquivalents:
             mpc.objects.filter.side_effect = filter_side_effect
             tested = patients_missing_required()
         assert tested == {"p1"}
+
+
+class TestStatusesAfterRecording:
+    """After a recording, every consent's status comes back, counting the recording
+    as the newest on its coding, so equivalents update in the window."""
+
+    def _defn(self, code, system, satisfied_by=(), required=True):
+        return MagicMock(code=code, system=system, display=code, verbiage="", method_enabled=True,
+                         obtained_by_enabled=True, capacity_enabled=False, method_options=[], questions=[],
+                         required=required, allow_device_signature=False, allow_ineligible=False,
+                         satisfied_by=list(satisfied_by))
+
+    def test_pending_decision_shapes(self):
+        d = self._defn("a", "A")
+        accepted = service.pending_decision(d, date(2026, 12, 9))
+        assert accepted == {("A", "a"): {"status": "active", "reason": "", "reason_key": None,
+                                         "order": ("2026-12-09", "\uffff")}}
+        refused = {"system": "INTERNAL", "code": "refused", "display": "Refused"}
+        declined = service.pending_decision(d, date(2026, 12, 9), declined=True, reason=refused)
+        assert declined[("A", "a")]["status"] == "declined"
+        assert declined[("A", "a")]["reason_key"] == ("INTERNAL", "refused", "")
+        bare = service.pending_decision(d, date(2026, 12, 9), declined=True)
+        assert bare[("A", "a")]["reason_key"] is None and bare[("A", "a")]["reason"] == ""
+
+    def test_decline_of_an_equivalent_reopens_the_required_consent(self):
+        # A's own older decline for an unchecked reason settled it; a newer kept-red
+        # decline on its equivalent B reopens it.
+        a = self._defn("a", "A", satisfied_by=[{"system": "B", "code": "b"}])
+        b = self._defn("b", "B", required=False)
+        unable = {"status": "declined", "reason": "Unable", "reason_key": ("INTERNAL", "unable", ""),
+                  "order": ("2026-01-02", "")}
+        refused = {"system": "INTERNAL", "code": "refused", "display": "Refused"}
+        pending = service.pending_decision(b, date(2026, 12, 9), declined=True, reason=refused)
+        with patch(f"{MODULE}.active_definitions", return_value=[a, b]), patch(
+            f"{MODULE}.accepted_status_pairs", return_value={("A", "a"): unable}
+        ), patch(f"{MODULE}.keep_red_reason_keys") as mock_keep:
+            tested = service.consent_statuses("p1", pending, {("INTERNAL", "refused", "")})
+        assert mock_keep.mock_calls == []  # the caller's set is used, not read again
+        assert set(tested[0]) == set(service.STATUS_FIELDS)
+        assert tested[0]["code"] == "a" and tested[0]["status"] == "declined"
+        assert tested[0]["keeps_due"] is True and tested[0]["reason"] == "Refused"
+
+    def test_equivalent_on_file_flag(self):
+        a = self._defn("a", "A", satisfied_by=[{"system": "B", "code": "b"}])
+        with patch(f"{MODULE}.active_definitions", return_value=[a]), patch(
+            f"{MODULE}.accepted_status_pairs", return_value={("B", "b"): {"status": "active"}}
+        ), patch(f"{MODULE}.keep_red_reason_keys", return_value=set()):
+            item = service.picker_items("p1")[0]
+        assert item["equivalent_on_file"] is True and item["on_file"] is True
+        with patch(f"{MODULE}.active_definitions", return_value=[a]), patch(
+            f"{MODULE}.accepted_status_pairs", return_value={("A", "a"): {"status": "active"}}
+        ), patch(f"{MODULE}.keep_red_reason_keys", return_value=set()):
+            item = service.picker_items("p1")[0]
+        assert item["equivalent_on_file"] is False  # only its own coding is on file
+
+    def test_keep_red_from_codings(self):
+        codings = [{"system": "S", "code": "r", "display": "R", "keep_red": True},
+                   {"system": "S", "code": "", "display": "Named", "keep_red": True},
+                   {"system": "S", "code": "x", "display": "X", "keep_red": False}]
+        assert service.keep_red_from_codings(codings) == {("S", "r", ""), ("S", "", "Named")}
+
+
+def test_decline_keeps_due_uses_the_callers_keep_red_set():
+    defn = MagicMock(code="a", system="A", required=True, satisfied_by=[])
+    refused = {"system": "INTERNAL", "code": "refused", "display": "Refused", "keep_red": True}
+    with patch(f"{MODULE}.accepted_status_pairs", return_value={}), patch(
+        f"{MODULE}.keep_red_reason_keys"
+    ) as mock_keep:
+        tested = service.decline_keeps_due("p1", defn, refused, date(2026, 12, 9), {("INTERNAL", "refused", "")})
+    assert tested is True
+    assert mock_keep.mock_calls == []
