@@ -75,6 +75,7 @@ from consent_capture.service import (
     clean_decline_reasons,
     clean_keep_red_reasons,
     clean_practice_settings,
+    decline_keeps_due,
     decline_options,
     definition_by_code,
     expiration_date_for,
@@ -931,6 +932,8 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
             return [_error(coding_error)]
 
         ineligible = reason is not None and is_ineligible_display(reason["display"])
+        # Read before the decline is written, with the decline counted as the newest.
+        keeps_due = decline_keeps_due(patient_id, definition, reason, decided_on)
         outcome = "Ineligible" if ineligible else "Declined"
         # Nobody declined an Ineligible consent: no party and no capacity statement.
         consented_by = "" if ineligible else ctx["consented_by"]
@@ -1036,9 +1039,8 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                         "reason": reason["display"] if reason else "",
                         "ineligible": ineligible,
                         # Still due: the button stays red and the banner stays on.
-                        "keeps_due": bool(
-                            definition.required and reason and reason.get("keep_red")
-                        ),
+                        # The same rule as the button, across equivalent consents.
+                        "keeps_due": keeps_due,
                     },
                 },
                 status_code=HTTPStatus.OK,

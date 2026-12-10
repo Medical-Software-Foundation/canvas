@@ -69,11 +69,11 @@ FUTURE = datetime(2999, 1, 1, tzinfo=timezone.utc)
 PAST = datetime(2000, 1, 1, tzinfo=timezone.utc)
 
 
-def _held(patient_id, expired=None, state="accepted", reason=None):
-    """A row as ``_patients_with_active_consent_pair`` reads it: patient, dates, state,
-    and the rejection reason's (system, code, display)."""
+def _held(patient_id, expired=None, state="accepted", reason=None, effective=EFF, created=None):
+    """A row as ``_latest_decisions_for_pair`` reads it: patient, dates, state, the
+    rejection reason's (system, code, display), and when it was recorded."""
     system, code, display = reason or (None, None, None)
-    return (patient_id, EFF, expired, state, system, code, display)
+    return (patient_id, effective, expired, state, system, code, display, created)
 
 
 class TestAcceptedStatus:
@@ -154,12 +154,12 @@ class TestAcceptedCodes:
 
 def _stub_pair_rows(mock_pc, rows):
     # rows are (system, code, effective_date, expired_date[, state[, rejection
-    # reason[, rejection system, rejection code]]]), newest-first. A row without a
-    # state is an accepted consent; missing rejection fields read as None.
+    # reason[, rejection system, rejection code[, created]]]]), newest-first. A row
+    # without a state is an accepted consent; missing fields read as None.
     rows = [r if len(r) >= 5 else tuple(r) + ("accepted",) for r in rows]
     (
         mock_pc.objects.filter.return_value.values_list.return_value.order_by.return_value
-    ) = [tuple(r) + (None,) * (8 - len(r)) for r in rows]
+    ) = [tuple(r) + (None,) * (9 - len(r)) for r in rows]
 
 
 class TestAcceptedStatusPairs:
@@ -180,10 +180,10 @@ class TestAcceptedStatusPairs:
             assert result == {
                 ("Universal_Written_Consent", ""): {
                     "status": "active", "effective_date": "2026-01-02", "expired_date": "", "reason": "",
-                    "reason_key": None},
+                    "reason_key": None, "order": (EFF.isoformat(), "")},
                 ("INTERNAL", "verbal"): {
                     "status": "expired", "effective_date": "2026-01-02", "expired_date": "2000-01-01", "reason": "",
-                    "reason_key": None},
+                    "reason_key": None, "order": (EFF.isoformat(), "")},
             }
             # Queries all of the patient's recorded consents (pairs filtered in Python).
             assert mock_pc.objects.filter.mock_calls[0] == call(
@@ -658,7 +658,9 @@ class TestDeclinedConsents:
             qs = mock_pc.objects.filter.return_value.values_list.return_value.order_by.return_value
             qs.iterator.return_value = [_held("p1", None)]
             now = datetime.now(timezone.utc)
-            assert service._patients_with_active_consent_pair("s", "c", now) == {"p1"}
+            assert service._latest_decisions_for_pair("s", "c", now) == {
+                "p1": ("active", (EFF.isoformat(), ""))
+            }
             assert mock_pc.objects.filter.mock_calls[0] == call(
                 category__system="s", category__code="c", state__in=RECORDED
             )
@@ -678,8 +680,10 @@ class TestDeclinedConsents:
                 _held("p5", state="rejected_via_patient_portal", reason=refused),  # portal decline, kept red
             ]
             now = datetime.now(timezone.utc)
-            tested = service._patients_with_active_consent_pair("s", "c", now, keep_red)
-        assert tested == {"p2", "p3", "p4"}
+            tested = service._latest_decisions_for_pair("s", "c", now, keep_red)
+        assert {pid: kind for pid, (kind, _order) in tested.items()} == {
+            "p1": "kept", "p2": "settled", "p3": "settled", "p4": "active", "p5": "kept",
+        }
 
     def test_patients_with_active_pair_newest_row_wins_over_kept_red(self):
         # Rows are newest-first per patient: a later acceptance settles an earlier
@@ -695,8 +699,8 @@ class TestDeclinedConsents:
                 _held("p2", state="accepted"),
             ]
             now = datetime.now(timezone.utc)
-            tested = service._patients_with_active_consent_pair("s", "c", now, keep_red)
-        assert tested == {"p1"}
+            tested = service._latest_decisions_for_pair("s", "c", now, keep_red)
+        assert {pid: kind for pid, (kind, _order) in tested.items()} == {"p1": "active", "p2": "kept"}
 
     def test_patients_missing_required_keeps_kept_red_declines(self):
         defn = MagicMock(code="u", system="s", required=True, satisfied_by=[])
@@ -1140,15 +1144,35 @@ class TestPickerItemIneligibleAfterReload:
         item = service._picker_item(optional, self._declined("refused", "Refused"), True, self.KEEP)
         assert item["keeps_due"] is False
 
-    def test_equivalents_settling_decline_wins_over_kept_red(self):
-        # Declined on two equivalent codings: once for a kept-red reason, once not.
-        # The settling decline wins, whatever the order, as in the banner backfill.
+    def test_equivalents_same_time_settling_decline_wins(self):
+        # Declined on two equivalent codings at the same date and time: the settling
+        # decline wins the tie, whichever coding it is on.
         kept = self._declined("refused", "Refused")
         settles = self._declined("REJECT_VIA_PORTAL", "Rejected via Patient Portal")
         for a, b in ((kept, settles), (settles, kept)):
             freshness = {("A", "a"): a, ("B", "b"): b}
             tested = service._combined_status(freshness, {("A", "a"), ("B", "b")}, self.KEEP)
             assert tested is settles
+
+    def test_equivalents_newest_decline_wins(self):
+        # A newer kept-red decline reopens an older settling one, and the other way round.
+        older, newer = ("2026-01-02", "2026-01-02T09:00:00"), ("2026-12-01", "2026-12-01T09:00:00")
+        for kept_order, settles_order, expected in ((newer, older, "kept"), (older, newer, "settles")):
+            kept = dict(self._declined("refused", "Refused"), order=kept_order)
+            settles = dict(self._declined("REJECT_VIA_PORTAL", "Rejected via Patient Portal"), order=settles_order)
+            freshness = {("A", "a"): kept, ("B", "b"): settles}
+            tested = service._combined_status(freshness, {("A", "a"), ("B", "b")}, self.KEEP)
+            assert tested is (kept if expected == "kept" else settles)
+            item = service._picker_item(self._defn(), tested, True, self.KEEP)
+            assert item["keeps_due"] is (expected == "kept")
+
+    def test_equivalents_same_day_later_recording_wins(self):
+        # Same date: the one recorded later wins.
+        kept = dict(self._declined("refused", "Refused"), order=("2026-12-01", "2026-12-01T15:00:00"))
+        settles = dict(self._declined("REJECT_VIA_PORTAL", "Rejected via Patient Portal"),
+                       order=("2026-12-01", "2026-12-01T09:00:00"))
+        freshness = {("A", "a"): kept, ("B", "b"): settles}
+        assert service._combined_status(freshness, {("A", "a"), ("B", "b")}, self.KEEP) is kept
 
     def test_equivalents_active_still_wins(self):
         active = {"status": "active"}
@@ -1209,3 +1233,88 @@ class TestDetailMatchesTheDecision:
 
     def test_accepted_record_ignores_a_decline_detail(self):
         assert self._run("accepted", "declined")["method"] == ""
+
+
+class TestNewestDeclineAcrossEquivalents:
+    """The newest decline across a consent and its equivalents decides, in the
+    decline step and the banner refresh as in the chart button."""
+
+    REFUSED = {"system": "INTERNAL", "code": "refused", "display": "Refused", "keep_red": True}
+    KEEP = {("INTERNAL", "refused", "")}
+    UNABLE_KEY = ("INTERNAL", "unable_to_consent", "")
+
+    def _defn(self, required=True):
+        return MagicMock(code="a", system="A", required=required,
+                         satisfied_by=[{"system": "B", "code": "b"}])
+
+    def _run(self, freshness, reason=None, required=True, decided=date(2026, 12, 9)):
+        with patch(f"{MODULE}.accepted_status_pairs", return_value=freshness) as mock_pairs, patch(
+            f"{MODULE}.keep_red_reason_keys", return_value=self.KEEP
+        ):
+            tested = service.decline_keeps_due(
+                "p1", self._defn(required), self.REFUSED if reason is None else reason, decided
+            )
+        return tested, mock_pairs
+
+    def test_kept_red_decline_newer_than_equivalent_settling_decline_stays_due(self):
+        older = {("B", "b"): {"status": "declined", "reason": "Unable to consent",
+                              "reason_key": self.UNABLE_KEY, "order": ("2026-01-02", "")}}
+        tested, mock_pairs = self._run(older)
+        assert tested is True
+        assert mock_pairs.mock_calls == [call("p1", {("A", "a"), ("B", "b")})]
+
+    def test_equivalent_settling_decline_dated_later_wins(self):
+        later = {("B", "b"): {"status": "declined", "reason": "Unable to consent",
+                              "reason_key": self.UNABLE_KEY, "order": ("2026-12-10", "")}}
+        assert self._run(later)[0] is False
+
+    def test_accepted_equivalent_settles_it(self):
+        assert self._run({("B", "b"): {"status": "active", "order": ("2026-01-02", "")}})[0] is False
+
+    def test_replaces_an_older_record_on_its_own_coding(self):
+        own = {("A", "a"): {"status": "active", "order": ("2026-01-02", "")}}
+        assert self._run(own)[0] is True
+
+    def test_not_due_without_a_kept_red_reason_or_when_optional(self):
+        assert self._run({}, reason=dict(self.REFUSED, keep_red=False))[0] is False
+        assert self._run({}, reason=None or {})[0] is False
+        assert self._run({}, required=False)[0] is False
+
+    def test_decision_order_handles_missing_values(self):
+        assert service._decision_order(None, None) == ("", "")
+        assert service._decision_order(date(2026, 1, 2), None) == ("2026-01-02", "")
+
+    def test_settles_rule(self):
+        assert service._settles([("kept", ("2026-12-01", "")), ("active", ("2020-01-01", ""))]) is True
+        assert service._settles([("kept", ("2026-12-01", "")), ("settled", ("2026-01-01", ""))]) is False
+        assert service._settles([("kept", ("2026-01-01", "")), ("settled", ("2026-12-01", ""))]) is True
+        assert service._settles([("kept", ("2026-12-01", "")), ("settled", ("2026-12-01", ""))]) is True
+
+    def test_banner_refresh_newest_decline_wins_across_equivalents(self):
+        refused = ("INTERNAL", "refused", "Refused")
+        unable = ("INTERNAL", "unable_to_consent", "Unable to consent")
+        old, new = datetime(2026, 1, 2, tzinfo=timezone.utc), datetime(2026, 12, 1, tzinfo=timezone.utc)
+        rows = {
+            # p1: newer kept-red decline on A, older settling decline on B -> still due
+            # p2: older kept-red decline on A, newer settling decline on B -> settled
+            ("A", "a"): [_held("p1", state="rejected", reason=refused, effective=new),
+                         _held("p2", state="rejected", reason=refused, effective=old)],
+            ("B", "b"): [_held("p1", state="rejected", reason=unable, effective=old),
+                         _held("p2", state="rejected", reason=unable, effective=new)],
+        }
+
+        def filter_side_effect(**kwargs):
+            chain = MagicMock()
+            key = (kwargs["category__system"], kwargs["category__code"])
+            chain.values_list.return_value.order_by.return_value.iterator.return_value = rows[key]
+            return chain
+
+        with patch(f"{MODULE}.active_definitions", return_value=[self._defn()]), patch(
+            f"{MODULE}.Patient"
+        ) as mp, patch(f"{MODULE}.PatientConsent") as mpc, patch(
+            f"{MODULE}.keep_red_reason_keys", return_value=self.KEEP
+        ):
+            mp.objects.filter.return_value.exclude.return_value.values_list.return_value.iterator.return_value = ["p1", "p2"]
+            mpc.objects.filter.side_effect = filter_side_effect
+            tested = patients_missing_required()
+        assert tested == {"p1"}

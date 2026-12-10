@@ -2,6 +2,7 @@
 
 import base64
 import json
+from datetime import date
 from http import HTTPStatus
 from unittest.mock import MagicMock, call, patch
 
@@ -2002,15 +2003,32 @@ class TestDecline:
         assert mock_ccd.objects.create.mock_calls[0].kwargs["capacity_statement"] == ""
 
     def test_decline_for_a_kept_red_reason_stays_due(self):
+        # keeps_due comes from the same rule as the button (across equivalents), read
+        # before the decline is written, with this decline's date.
         kept = dict(REFUSED, keep_red=True)
         options = {"codings": [], "reasons": [kept, dict(UNABLE, keep_red=False)], "ineligible": None}
-        result, _, _, _ = self._run(
-            {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
-             "reason_system": "INTERNAL", "reason_code": "refused", "reason_display": "Refused"}, options,
-            defn=_defn(required=True),
-        )
+        defn = _defn(required=True)
+        with patch(f"{MODULE}.decline_keeps_due", return_value=True) as mock_due:
+            result, _, _, _ = self._run(
+                {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
+                 "reason_system": "INTERNAL", "reason_code": "refused", "reason_display": "Refused"}, options,
+                defn=defn,
+            )
         assert result[0].content["ok"] is True
         assert result[0].content["preview"]["keeps_due"] is True
+        assert mock_due.mock_calls == [call("patient-1", defn, kept, date(2026, 10, 22))]
+
+    def test_decline_kept_red_settled_by_equivalent_clears(self):
+        # An accepted equivalent settles it, so the done screen matches the gray button.
+        kept = dict(REFUSED, keep_red=True)
+        options = {"codings": [], "reasons": [kept], "ineligible": None}
+        with patch(f"{MODULE}.decline_keeps_due", return_value=False):
+            result, _, _, _ = self._run(
+                {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
+                 "reason_system": "INTERNAL", "reason_code": "refused", "reason_display": "Refused"}, options,
+                defn=_defn(required=True),
+            )
+        assert result[0].content["preview"]["keeps_due"] is False
 
     def test_decline_optional_consent_for_a_kept_red_reason_clears(self):
         # Optional consents never keep the button red, so the done screen mustn't say so.

@@ -134,7 +134,7 @@ The Consents window is a normal-size window on staff screens. From the hand-off
 screen through "Thank you" it fills the screen: a frosted background hides the chart,
 and the screen sits on a large card in the middle. A tap outside the window or Escape
 never closes it; staff close it with its X. This needs a Canvas release that supports
-non-dismissible modals (1.385 or later).
+non-dismissible modals (1.361 or later).
 
 The consent is saved as **Written**. The plugin generates the PDF with a Signature
 section: the signature image, the signer and their role, a printed or typed name
@@ -217,7 +217,10 @@ the button stays red, the banner stays on the chart, and it counts in the Requir
 number, so providers know to get consent another way. The reason is matched by its
 coding, so declines recorded on the profile tab or in the patient portal follow the
 same setting. A decline with no reason, an Ineligible consent, and a declined
-optional consent always clear it.
+optional consent always clear it. When a consent has equivalents, an accepted
+equivalent settles it; otherwise the newest decline across the consent and its
+equivalents decides, so a later kept-red decline keeps it due and a later decline
+for an unchecked reason settles it.
 
 > **Upgrade note (1.42.0).** Adds **Keep the Consents button red** to the Practice
 > settings tab. No reason is checked after upgrading, so declines clear the button
@@ -335,7 +338,9 @@ says what's missing.
 including "Rejected via Patient Portal", with nothing checked by default. A
 required consent declined for a checked reason keeps the button red and the banner
 on the chart until consent is recorded. A checked reason that is later hidden in admin
-settings stops keeping the button red.
+settings stops keeping the button red. So does a checked reason with no code that is
+renamed in admin settings, since a reason without a code is matched by its name;
+check it again under its new name.
 
 > **"Show in the consent modal" gates *recording*, not display.** A consent that's
 > already on file still appears under **On File** even if the modal toggle is off.

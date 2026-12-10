@@ -231,7 +231,8 @@ The **Practice settings** tab applies to every consent signed on the device:
 - **Reasons staff can choose** — the decline reasons offered when staff decline a consent.
 - **Keep the Consents button red** — none checked by default. A required consent declined
   for a checked reason keeps the **Consents** button red and the banner on the chart until
-  consent is recorded. A decline for an unchecked reason clears both. After changing it,
+  consent is recorded. A decline for an unchecked reason clears both. A reason with no
+  code that is renamed in admin settings is no longer checked; check it again. After changing it,
   run **Refresh Consent Banners** (Step 6) so patients who already declined match.
 
 Click **Save changes** on that tab.

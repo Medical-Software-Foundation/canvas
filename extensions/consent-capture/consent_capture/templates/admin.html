@@ -403,7 +403,7 @@
           <div class="capgroup">
             <div class="trow"><div class="tmain" style="cursor:default"><div class="tt">Reasons staff can choose</div><div class="td">Check the reasons staff can choose when they decline a consent. To add a reason, add a coding under <b>Patient consent rejection codings</b> in admin settings.</div>
               <div class="acc-opts" id="reasonOpts"></div><div class="td" id="ineligibleHint" style="margin-top:10px"></div></div></div>
-            <div class="trow"><div class="tmain" style="cursor:default"><div class="tt">Keep the Consents button red</div><div class="td">A required consent declined for a checked reason keeps the <b>Consents</b> button red and the banner on the chart until consent is recorded. A decline for an unchecked reason clears both.</div>
+            <div class="trow"><div class="tmain" style="cursor:default"><div class="tt">Keep the Consents button red</div><div class="td">A required consent declined for a checked reason keeps the <b>Consents</b> button red and the banner on the chart until consent is recorded. A decline for an unchecked reason clears both. A reason with no code that is renamed in admin settings needs to be checked again.</div>
               <div class="acc-opts" id="keepRedOpts"></div><div class="td" id="keepRedHint" style="margin-top:10px"></div></div></div>
           </div>
         </div>
@@ -431,6 +431,13 @@
     }
     PRACTICE.decline_reasons = chosenReasons(DECLINE_CODINGS);
     PRACTICE.keep_red_reasons = keepRedReasons(DECLINE_CODINGS);
+    // Rebuilds a checked list in the codings' own order, the order it was saved in,
+    // so unchecking and rechecking a reason leaves the form unchanged.
+    function toggledInOrder(list, c, on) {
+      return DECLINE_CODINGS.filter(function (x) {
+        return sameCoding(x, c) ? on : list.some(function (r) { return sameCoding(r, x); });
+      }).map(function (x) { return { system: x.system, code: x.code, display: x.display }; });
+    }
     var CODINGS = [];   // every consent coding in Canvas (sidebar + equivalents picker)
 
     var TYPE_LABELS = { yes_no: 'Yes / No', acknowledge: 'Acknowledge', text: 'Free text' };
@@ -894,8 +901,7 @@
       DECLINE_CODINGS.forEach(function (c) {
         var lab = document.createElement('label'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = isChosen(c);
         cb.addEventListener('change', function () {
-          ps.form.decline_reasons = ps.form.decline_reasons.filter(function (r) { return !sameCoding(r, c); });
-          if (cb.checked) ps.form.decline_reasons.push({ system: c.system, code: c.code, display: c.display });
+          ps.form.decline_reasons = toggledInOrder(ps.form.decline_reasons, c, cb.checked);
           renderPractice();
         });
         lab.appendChild(cb); lab.appendChild(document.createTextNode(' ' + c.display)); box.appendChild(lab);
@@ -914,8 +920,7 @@
       list.forEach(function (c) {
         var lab = document.createElement('label'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = isKeptRed(c);
         cb.addEventListener('change', function () {
-          ps.form.keep_red_reasons = ps.form.keep_red_reasons.filter(function (r) { return !sameCoding(r, c); });
-          if (cb.checked) ps.form.keep_red_reasons.push({ system: c.system, code: c.code, display: c.display });
+          ps.form.keep_red_reasons = toggledInOrder(ps.form.keep_red_reasons, c, cb.checked);
           renderPractice();
         });
         lab.appendChild(cb); lab.appendChild(document.createTextNode(' ' + c.display)); box.appendChild(lab);

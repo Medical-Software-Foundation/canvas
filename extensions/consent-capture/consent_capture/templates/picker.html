@@ -876,8 +876,13 @@
       var screenH = landscape ? shortSide : longSide;
       var w = Math.min(window.__wantW || 720, screenW - 40, Math.round(screenW * 0.96));
       var h = Math.min(window.__wantH || 820, screenH - 140, Math.round(screenH * 0.82));
-      // Canvas shows the window full screen on a screen under 900px wide.
-      if (document.body) document.body.classList.toggle('narrow', screenW < 900);
+      // Canvas shows the window full screen when the browser window is under 900px
+      // wide, which on an iPad in Split View or a narrowed desktop window happens on a
+      // wide screen too. The window has no sandbox, so it can read the browser window
+      // Canvas measures; the screen width stands in if it ever can't.
+      var narrow = screenW < 900;
+      try { if (window.top && window.top.innerWidth) narrow = window.top.innerWidth < 900; } catch (e) {}
+      if (document.body) document.body.classList.toggle('narrow', narrow);
       var p = window.__consentPort;
       if (!p) return;
       // Staff screens use the normal window size. The modal is not dismissible, so a tap
@@ -2663,7 +2668,10 @@
       if (S.items.some(function (it) { return it.error; })) return;   // title and Back to Review already shown
       var recorded = S.items.filter(function (it) { return it.recorded && it.status !== 'declined'; });
       var declined = S.items.filter(function (it) { return it.recorded && it.status === 'declined'; }).length;
-      var still = S.items.filter(isOpen).length;
+      // A required consent declined for a reason the practice keeps red is still due.
+      var still = S.items.filter(function (it) {
+        return isOpen(it) || (it.recorded && it.status === 'declined' && it.preview && it.preview.keeps_due);
+      }).length;
       if (S.single && recorded.length === 1) { showReceipt(RECORDS[0]); return; }
       $('bDoneTitle').textContent = recorded.length
         ? (S.single ? 'Consent Recorded' : (recorded.length === 1 ? '1 Consent Recorded' : recorded.length + ' Consents Recorded'))
@@ -2799,8 +2807,12 @@
     $('cfmKeep').addEventListener('click', function () { $('cfm').classList.add('hidden'); });
     $('cfmClose').addEventListener('click', closeNow);
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('cfm').classList.contains('hidden')) $('cfm').classList.add('hidden'); });
+    // No X on the screens the signer holds: one tap there could discard every signature
+    // in the session. The signer can Skip through to the hand-back screen, and staff
+    // close from there on.
+    var SIGNER_HELD = { bsignView: true, bhandbackView: true };
     Array.prototype.forEach.call(document.querySelectorAll('.view'), function (v) {
-      if (v.querySelector('.iconx')) return;
+      if (v.querySelector('.iconx') || SIGNER_HELD[v.id]) return;
       var b = document.createElement('button'); b.type = 'button'; b.className = 'iconx viewx'; b.setAttribute('aria-label', 'Close');
       b.innerHTML = $('hubX').innerHTML;
       b.addEventListener('click', askClose);
