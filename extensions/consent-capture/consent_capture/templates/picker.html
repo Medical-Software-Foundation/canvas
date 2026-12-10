@@ -523,6 +523,19 @@
       try { window.__consentPort.start(); } catch (x) {}
       if (typeof window.__applyModalSize === 'function') window.__applyModalSize();
     });
+    // The window can't be dismissed, so if the main script stops before it finishes,
+    // its X still closes it.
+    window.__pickerReady = false;
+    window.addEventListener('load', function () {
+      if (window.__pickerReady) return;
+      var x = document.getElementById('hubX');
+      if (!x) return;
+      x.addEventListener('click', function () {
+        var p = window.__consentPort;
+        if (p) { try { p.postMessage({ type: 'CLOSE_MODAL' }); return; } catch (e) {} }
+        try { window.parent.postMessage({ type: 'CLOSE_MODAL' }, '*'); } catch (e) {}
+      });
+    });
   </script>
 </head>
 <body>
@@ -1351,7 +1364,7 @@
     // Every consent's status after a recording, from the server: one consent's decline
     // or acceptance can settle or reopen an equivalent, so the Required count and
     // tags match the chart button.
-    var STATUS_KEYS = ['status', 'on_file', 'reason', 'ineligible', 'keeps_due', 'equivalent_on_file', 'effective_date', 'expiration_date'];
+    var STATUS_KEYS = ['status', 'on_file', 'reason', 'ineligible', 'keeps_due', 'effective_date', 'expiration_date'];
     function applyStatuses(list) {
       (list || []).forEach(function (st) {
         CONSENTS.forEach(function (c) {
@@ -1480,8 +1493,9 @@
     // The note under the decline step: what recording this outcome does to the button.
     function fillDeclineNote(nt, D, c) {
       nt.textContent = '';
-      // An accepted equivalent settles the consent, so a decline of this one clears it too.
-      var keepRed = D.outcome === 'declined' && c.required && !c.equivalent_on_file && !!(reasonByKey(D.reason) || {}).keep_red;
+      // A guess from the reason: a newer decline on an equivalent consent can decide it
+      // otherwise, and the receipt after recording says which.
+      var keepRed = D.outcome === 'declined' && c.required && !!(reasonByKey(D.reason) || {}).keep_red;
       if (keepRed) {
         nt.appendChild(document.createTextNode("Recorded as declined on the patient's chart. The "));
         nt.appendChild(el('b', null, 'Consents'));
@@ -2837,6 +2851,7 @@
     $('doneBack').addEventListener('click', function () { renderHub(); show('hub'); });
 
     renderHub(); show('hub');
+    window.__pickerReady = true;
   </script>
 </body>
 </html>

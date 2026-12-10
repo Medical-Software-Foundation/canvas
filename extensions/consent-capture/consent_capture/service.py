@@ -435,7 +435,7 @@ def signature_label(signed_on_device, signed_with):
     return SIGNED_WITH_LABELS.get(signed_with or "", "Signed on this device")
 
 
-def _picker_item(d, info, is_active, keep_red=frozenset(), equivalent_on_file=False):
+def _picker_item(d, info, is_active, keep_red=frozenset()):
     """Build one picker payload dict for a definition + its most-recent on-file
     ``info``. Drives the hub's action rows (Required / Optional) and the red chart
     button; the read-only "On File" history is built separately from
@@ -476,9 +476,6 @@ def _picker_item(d, info, is_active, keep_red=frozenset(), equivalent_on_file=Fa
         # A decline whose reason the practice keeps red: still due, so it counts
         # in the Required number and keeps the button red and the banner on.
         "keeps_due": bool(d.required and _kept_red(info, keep_red)),
-        # An equivalent consent is accepted, so a decline of this one still leaves it
-        # settled: the decline step says the button clears.
-        "equivalent_on_file": bool(equivalent_on_file),
     }
 
 
@@ -508,50 +505,43 @@ def picker_items(patient_id, keep_red=None, pending=None):
         freshness.update(pending)
     if keep_red is None:
         keep_red = keep_red_reason_keys()
-    items = []
-    for d in active:
-        pairs = _satisfying_pairs(d)
-        own = _own_pair(d)
-        equivalent_on_file = any(
-            (freshness.get(p) or {}).get("status") == "active" for p in pairs if p != own
+    return [
+        _picker_item(
+            d, _combined_status(freshness, _satisfying_pairs(d), keep_red), True, keep_red
         )
-        items.append(
-            _picker_item(
-                d, _combined_status(freshness, pairs, keep_red), True, keep_red,
-                equivalent_on_file,
-            )
-        )
-    return items
+        for d in active
+    ]
 
 
 def _own_pair(definition):
     return (getattr(definition, "system", "") or "", getattr(definition, "code", "") or "")
 
 
-def pending_decision(definition, decided_on, declined=False, reason=None):
+def pending_decision(definition, decided_on, declined=False, reason=None, expiration_date=""):
     """``{pair: info}`` for a consent recorded in this request but not yet readable
     (Canvas applies the decline effect after the response), shaped like
     ``accepted_status_pairs`` values and counted as the newest record on its own
-    coding. ``reason`` is a decline's rejection coding, when it has one."""
-    order = (decided_on.isoformat(), "\uffff")  # recorded now: newest that day
-    if not declined:
-        info = {"status": "active", "reason": "", "reason_key": None, "order": order}
-    else:
-        info = {
-            "status": "declined",
-            "reason": reason["display"] if reason else "",
-            "reason_key": (
-                reason_key(reason["system"], reason["code"], reason["display"]) if reason else None
-            ),
-            "order": order,
-        }
+    coding. ``reason`` is a decline's rejection coding, when it has one;
+    ``expiration_date`` is the recording's, as on its receipt."""
+    info = {
+        "status": "declined" if declined else "active",
+        "effective_date": decided_on.isoformat(),
+        "expired_date": expiration_date or "",
+        "reason": (reason["display"] if declined and reason else ""),
+        "reason_key": (
+            reason_key(reason["system"], reason["code"], reason["display"])
+            if declined and reason
+            else None
+        ),
+        "order": (decided_on.isoformat(), "\uffff"),  # recorded now: newest that day
+    }
     return {_own_pair(definition): info}
 
 
 # The fields of a picker item that change when a consent is recorded.
 STATUS_FIELDS = (
     "code", "system", "status", "on_file", "reason", "ineligible", "keeps_due",
-    "equivalent_on_file", "effective_date", "expiration_date",
+    "effective_date", "expiration_date",
 )
 
 

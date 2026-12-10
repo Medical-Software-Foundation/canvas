@@ -1332,8 +1332,9 @@ class TestStatusesAfterRecording:
 
     def test_pending_decision_shapes(self):
         d = self._defn("a", "A")
-        accepted = service.pending_decision(d, date(2026, 12, 9))
-        assert accepted == {("A", "a"): {"status": "active", "reason": "", "reason_key": None,
+        accepted = service.pending_decision(d, date(2026, 12, 9), expiration_date="2027-12-09")
+        assert accepted == {("A", "a"): {"status": "active", "effective_date": "2026-12-09",
+                                         "expired_date": "2027-12-09", "reason": "", "reason_key": None,
                                          "order": ("2026-12-09", "\uffff")}}
         refused = {"system": "INTERNAL", "code": "refused", "display": "Refused"}
         declined = service.pending_decision(d, date(2026, 12, 9), declined=True, reason=refused)
@@ -1360,18 +1361,15 @@ class TestStatusesAfterRecording:
         assert tested[0]["code"] == "a" and tested[0]["status"] == "declined"
         assert tested[0]["keeps_due"] is True and tested[0]["reason"] == "Refused"
 
-    def test_equivalent_on_file_flag(self):
-        a = self._defn("a", "A", satisfied_by=[{"system": "B", "code": "b"}])
+    def test_recorded_consent_keeps_its_dates(self):
+        a = self._defn("a", "A")
+        pending = service.pending_decision(a, date(2026, 12, 9), expiration_date="2027-12-09")
         with patch(f"{MODULE}.active_definitions", return_value=[a]), patch(
-            f"{MODULE}.accepted_status_pairs", return_value={("B", "b"): {"status": "active"}}
+            f"{MODULE}.accepted_status_pairs", return_value={}
         ), patch(f"{MODULE}.keep_red_reason_keys", return_value=set()):
-            item = service.picker_items("p1")[0]
-        assert item["equivalent_on_file"] is True and item["on_file"] is True
-        with patch(f"{MODULE}.active_definitions", return_value=[a]), patch(
-            f"{MODULE}.accepted_status_pairs", return_value={("A", "a"): {"status": "active"}}
-        ), patch(f"{MODULE}.keep_red_reason_keys", return_value=set()):
-            item = service.picker_items("p1")[0]
-        assert item["equivalent_on_file"] is False  # only its own coding is on file
+            tested = service.consent_statuses("p1", pending)[0]
+        assert tested["on_file"] is True
+        assert tested["effective_date"] == "2026-12-09" and tested["expiration_date"] == "2027-12-09"
 
     def test_keep_red_from_codings(self):
         codings = [{"system": "S", "code": "r", "display": "R", "keep_red": True},

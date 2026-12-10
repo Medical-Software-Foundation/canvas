@@ -370,6 +370,20 @@ def _fhir_access_token(fumage_url, client_id, client_secret):
     return (resp.json() or {}).get("access_token", "")
 
 
+def _statuses_after(patient_id, pending, keep_red=None):
+    """Every consent's status after a recording, for the window. Best-effort: the
+    consent may already be written, so a failure here sends none rather than
+    reporting a recorded consent as failed."""
+    try:
+        return consent_statuses(patient_id, pending, keep_red)
+    except Exception as exc:  # noqa: BLE001 - never fail a recording over its follow-up
+        log.error(
+            "ConsentApi: could not read consent statuses for patient %s (%s)"
+            % (patient_id, exc.__class__.__name__)
+        )
+        return []
+
+
 def _record_date(today):
     """The recording's date from the browser's local day, or the server's day when it
     can't be read."""
@@ -866,6 +880,7 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
             extra=extra,
         )
 
+        expiration_date = expiration_date_for(definition.system, definition.code, today)
         return [
             JSONResponse(
                 {
@@ -880,9 +895,7 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                         "collected_by": ctx["staff_name"],
                         "capacity_statement": ctx["capacity_statement"],
                         "date": today,
-                        "expiration_date": expiration_date_for(
-                            definition.system, definition.code, today
-                        ),
+                        "expiration_date": expiration_date,
                         "time": ctx["time_display"],
                         "pdf": bool(pdf_b64),
                         "pages": doc_pages,
@@ -892,8 +905,11 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                     },
                     # Every consent's status after this one, which can settle an
                     # equivalent.
-                    "consents": consent_statuses(
-                        patient_id, pending_decision(definition, _record_date(today))
+                    "consents": _statuses_after(
+                        patient_id,
+                        pending_decision(
+                            definition, _record_date(today), expiration_date=expiration_date
+                        ),
                     ),
                 },
                 status_code=HTTPStatus.OK,
@@ -949,12 +965,28 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
             return [_error(coding_error)]
 
         ineligible = reason is not None and is_ineligible_display(reason["display"])
-        # Read before the decline is written, with the decline counted as the newest.
+        # Read before the decline is written, with the decline counted as the newest:
+        # every consent's status (a decline can reopen or settle an equivalent), and
+        # whether this one stays due, by the button's rule.
         keep_red = keep_red_from_codings(options["codings"])
-        keeps_due = decline_keeps_due(patient_id, definition, reason, decided_on, keep_red)
-        statuses = consent_statuses(
-            patient_id, pending_decision(definition, decided_on, declined=True, reason=reason),
+        expiration_date = expiration_date_for(definition.system, definition.code, today)
+        statuses = _statuses_after(
+            patient_id,
+            pending_decision(
+                definition, decided_on, declined=True, reason=reason,
+                expiration_date=expiration_date,
+            ),
             keep_red,
+        )
+        mine = next(
+            (st for st in statuses
+             if st.get("code") == definition.code
+             and (st.get("system") or "") == (definition.system or "")),
+            None,
+        )
+        keeps_due = (
+            bool(mine.get("keeps_due")) if mine is not None
+            else decline_keeps_due(patient_id, definition, reason, decided_on, keep_red)
         )
         outcome = "Ineligible" if ineligible else "Declined"
         # Nobody declined an Ineligible consent: no party and no capacity statement.
@@ -1052,9 +1084,7 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                         "method": "",
                         "collected_by": ctx["staff_name"],
                         "date": today,
-                        "expiration_date": expiration_date_for(
-                            definition.system, definition.code, today
-                        ),
+                        "expiration_date": expiration_date,
                         "declined": True,
                         "pages": pages,
                         "pdf": True,
