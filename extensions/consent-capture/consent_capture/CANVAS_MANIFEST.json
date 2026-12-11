@@ -64,7 +64,6 @@
         {"name": "CONSENT_ADMIN_USERS", "default": ""},
         {"name": "CONSENT_BANNERS_ENABLED", "default": "true"}
     ],
-    "secrets": ["namespace_read_write_access_key"],
     "custom_data": {
         "namespace": "canvas_medical__consent_capture",
         "access": "read_write"
