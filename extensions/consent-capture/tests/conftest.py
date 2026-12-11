@@ -84,11 +84,12 @@ class LaunchModalEffect:
         RIGHT_CHART_PANE = "right_chart_pane"
         RIGHT_CHART_PANE_LARGE = "right_chart_pane_large"
 
-    def __init__(self, target=None, content=None, url=None, title=None):
+    def __init__(self, target=None, content=None, url=None, title=None, dismissible=True):
         self.target = target
         self.content = content
         self.url = url
         self.title = title
+        self.dismissible = dismissible
 
     def apply(self):
         return {
@@ -96,6 +97,7 @@ class LaunchModalEffect:
             "target": self.target,
             "content": self.content,
             "url": self.url,
+            "dismissible": self.dismissible,
         }
 
 
