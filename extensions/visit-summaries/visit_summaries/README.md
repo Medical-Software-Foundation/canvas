@@ -52,9 +52,9 @@ For local development and testing without API keys, set `LLM_PROVIDER` to `mock`
 
 ## How it works
 
-The Previous Visit and Since Last Visit features render as tabs in the note body tab bar. Each tab opens a loading page with a spinner, then a JavaScript fetch calls a generate endpoint that does the slow LLM work and returns structured JSON, which the plugin renders into deterministic HTML. The panels use an iframe resize protocol, a MutationObserver sends resize messages to the parent frame so the tab height tracks its content. A Regenerate button resets the panel and refetches, which matters because Canvas reuses iframe content rather than reloading it.
+The Previous Visit and Since Last Visit features render as tabs in the note body tab bar. Each tab opens a loading page with a spinner, then a JavaScript fetch calls a generate endpoint that does the slow LLM work and returns structured JSON, which the plugin renders into deterministic HTML. The two tabs use an iframe resize protocol, a MutationObserver sends resize messages to the parent frame so the tab height tracks its content. A Regenerate button resets the panel and refetches, which matters because Canvas reuses iframe content rather than reloading it.
 
-The Generate AVS button opens a centered modal with a spinner, then renders a patient friendly summary. The modal has an edit mode that swaps text for auto sizing textareas with add and remove controls on the list sections, an accept path that writes edits back and marks the summary AI Assisted, and a print view that hides controls and enables color output.
+The Generate AVS button opens a centered modal with a spinner, then renders a patient friendly summary. The modal keeps the size Canvas gives it and scrolls inside, so its title and buttons stay in view on small screens. The modal has an edit mode that swaps text for auto sizing textareas with add and remove controls on the list sections, an accept path that writes edits back and marks the summary AI Assisted, and a print view that hides controls and enables color output.
 
 One query function, `get_interim_activity`, feeds both the LLM prompt and the rendered Since Last Visit tab, so the two cannot disagree.
 

@@ -1,11 +1,15 @@
 """Tests for visit_summaries.protocols.summary_api."""
 from http import HTTPStatus
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import arrow
 import pytest
 
 from canvas_sdk.effects.simple_api import HTMLResponse, JSONResponse
+from django.template import Context, Engine
+
+from visit_summaries.protocols import summary_api
 
 
 def _make_loading_api(query_params=None, secrets=None):
@@ -71,6 +75,24 @@ def test_loading_page_passes_generate_url():
     assert "42" in captured["generate_url"]
     assert "p99" in captured["generate_url"]
     assert "summary-gen" in captured["generate_url"]
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "resizes"),
+    [("previous_visit_loading", True), ("since_last_visit_loading", True), ("avs_loading", False)],
+)
+def test_only_the_note_tabs_ask_canvas_to_resize(endpoint, resizes):
+    """A modal that grows with its content pushes its buttons off a small screen."""
+    template = Path(summary_api.__file__).parents[1] / "templates" / "summary_loading.html"
+
+    def render(_name, context):
+        return Engine().from_string(template.read_text()).render(Context(context))
+
+    api = _make_loading_api({"note_id": "1", "patient_id": "p1"})
+    with patch("visit_summaries.protocols.summary_api.render_to_string", side_effect=render):
+        html = getattr(api, endpoint)()[0].content.decode()
+    assert "loadSummary();" in html
+    assert ("RESIZE" in html) is resizes
 
 
 # ---------------------------------------------------------------------------

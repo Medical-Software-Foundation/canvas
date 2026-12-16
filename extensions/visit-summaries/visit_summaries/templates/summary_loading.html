@@ -422,6 +422,8 @@
     })();
   </script>
 
+  {% if not sticky_header %}
+  {# Only the note tabs grow with their content. The modal keeps its size and scrolls inside. #}
   <script>
     (function() {
       var port = null;
@@ -445,5 +447,6 @@
       }).observe(document.body, { childList: true, subtree: true });
     })();
   </script>
+  {% endif %}
 </body>
 </html>
