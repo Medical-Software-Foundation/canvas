@@ -29,6 +29,7 @@ from visit_summaries.helpers.note_queries import (
     extract_vitals_from_commands,
     format_service_date,
     get_commands_for_note,
+    get_interim_activity,
     get_most_recent_locked_note,
 )
 from visit_summaries.helpers.styles import SHARED_CSS
@@ -163,8 +164,9 @@ class SummaryGenerateApi(StaffSessionAuthMixin, SimpleAPI):
         else:
             until_date = arrow.now()
 
-        interim_context = build_interim_context_for_llm(patient_id, since_date, until_date)
-        summary_html = generate_since_last_visit_summary(interim_context, self.secrets)
+        activity = get_interim_activity(patient_id, since_date, until_date)
+        interim_context = build_interim_context_for_llm(activity, since_date, until_date)
+        summary_html = generate_since_last_visit_summary(interim_context, self.secrets, **activity)
 
         since_str = format_service_date(since_date, "MMM D, YYYY")
         until_str = format_service_date(until_date, "MMM D, YYYY")

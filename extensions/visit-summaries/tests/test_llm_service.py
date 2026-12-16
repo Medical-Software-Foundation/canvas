@@ -85,7 +85,7 @@ def test_render_missing_config_has_inline_styles():
 # ---------------------------------------------------------------------------
 
 def test_build_client_anthropic():
-    with patch("visit_summaries.helpers.llm_service.LlmAnthropic") as MockCls:
+    with patch("visit_summaries.helpers.llm_service.ClaudeClient") as MockCls:
         _build_client(SECRETS_ANTHROPIC)
         MockCls.assert_called_once()
 

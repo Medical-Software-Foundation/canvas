@@ -6,7 +6,7 @@ import re
 from http import HTTPStatus
 from typing import Any
 
-from canvas_sdk.clients.llms import LlmAnthropic, LlmGoogle, LlmOpenai
+from canvas_sdk.clients.llms import LlmGoogle, LlmOpenai
 from canvas_sdk.clients.llms.structures.settings import (
     LlmSettingsAnthropic,
     LlmSettingsGemini,
@@ -14,7 +14,8 @@ from canvas_sdk.clients.llms.structures.settings import (
 )
 from logger import log
 
-from visit_summaries.helpers.mock_llm import mock_avs, mock_previous_visit, mock_since_last_visit
+from visit_summaries.helpers.anthropic_client import ClaudeClient
+from visit_summaries.helpers.mock_llm import MOCK_DISCLAIMER, MOCK_LLM_REPLIES
 from visit_summaries.helpers.summary_renderer import (
     render_avs,
     render_previous_visit,
@@ -189,7 +190,7 @@ def render_missing_config_html(missing_keys: list[str]) -> str:
 
 
 _DEFAULT_MODELS = {
-    "anthropic": "claude-sonnet-4-5-20250929",
+    "anthropic": "claude-sonnet-5-5",
     "openai": "gpt-4o",
     "google": "models/gemini-2.0-flash",
 }
@@ -211,19 +212,28 @@ def _build_client(secrets: dict[str, str]) -> Any:
     if provider == "google":
         return LlmGoogle(LlmSettingsGemini(api_key=api_key, model=model, temperature=0.3))
 
-    return LlmAnthropic(
-        LlmSettingsAnthropic(api_key=api_key, model=model, temperature=0.3, max_tokens=4096)
+    # The SDK settings require a temperature. ClaudeClient leaves it out of the request.
+    # max_tokens covers thinking as well as the reply.
+    return ClaudeClient(
+        LlmSettingsAnthropic(api_key=api_key, model=model, temperature=1.0, max_tokens=8192)
     )
 
 
-def _call_llm_json(client: Any, system_prompt: str, user_content: str, summary_type: str) -> dict:
+def _call_llm_json(
+    secrets: dict[str, str], system_prompt: str, user_content: str, summary_type: str
+) -> dict:
     """Call the LLM and parse the JSON response. Returns empty dict on failure."""
+    if _is_mock_provider(secrets):
+        return MOCK_LLM_REPLIES[summary_type]
+
+    client = _build_client(secrets)
     client.set_system_prompt([system_prompt])
     client.set_user_prompt([user_content])
     responses = client.attempt_requests(attempts=2)
     last = responses[-1]
     if last.code != HTTPStatus.OK:
-        log.error(f"[visit_summaries] LLM error for {summary_type}: {last.response}")
+        # The last entry only says that attempts ran out, the first one holds the cause.
+        log.error(f"[visit_summaries] LLM error for {summary_type}: {responses[0].response}")
         return {}
     try:
         return _parse_llm_json(last.response)
@@ -250,18 +260,15 @@ def generate_previous_visit_summary(
     missing = validate_llm_secrets(secrets)
     if missing:
         return render_missing_config_html(missing)
-    if _is_mock_provider(secrets):
-        return mock_previous_visit(note_context)
 
-    client = _build_client(secrets)
     llm_data = _call_llm_json(
-        client,
+        secrets,
         PREVIOUS_VISIT_SYSTEM_PROMPT,
         f"Visit note data:\n\n{note_context}",
         "previous_visit",
     )
 
-    return render_previous_visit(
+    html = render_previous_visit(
         llm_data=llm_data,
         chief_complaint=chief_complaint,
         diagnoses=diagnoses or [],
@@ -269,6 +276,7 @@ def generate_previous_visit_summary(
         plan_items=plan_items or [],
         vitals=vitals or {},
     )
+    return html + MOCK_DISCLAIMER if _is_mock_provider(secrets) else html
 
 
 def generate_since_last_visit_summary(
@@ -284,18 +292,15 @@ def generate_since_last_visit_summary(
     missing = validate_llm_secrets(secrets)
     if missing:
         return render_missing_config_html(missing)
-    if _is_mock_provider(secrets):
-        return mock_since_last_visit(interim_context)
 
-    client = _build_client(secrets)
     llm_data = _call_llm_json(
-        client,
+        secrets,
         SINCE_LAST_VISIT_SYSTEM_PROMPT,
         f"Interim clinical activity:\n\n{interim_context}",
         "since_last_visit",
     )
 
-    return render_since_last_visit(
+    html = render_since_last_visit(
         llm_data=llm_data,
         lab_reports=lab_reports or [],
         medication_changes=medication_changes or {"new": [], "stopped": []},
@@ -303,6 +308,7 @@ def generate_since_last_visit_summary(
         completed_tasks=completed_tasks or [],
         other_encounters=other_encounters or [],
     )
+    return html + MOCK_DISCLAIMER if _is_mock_provider(secrets) else html
 
 
 def generate_avs(
@@ -316,21 +322,19 @@ def generate_avs(
     missing = validate_llm_secrets(secrets)
     if missing:
         return render_missing_config_html(missing)
-    if _is_mock_provider(secrets):
-        return mock_avs(patient_info)
 
-    client = _build_client(secrets)
     user_content = (
         f"Patient: {patient_info.get('first_name', 'Patient')} {patient_info.get('last_name', '')}\n"
         f"Provider: {patient_info.get('provider_name', 'Your Provider')}\n"
         f"Visit date: {patient_info.get('visit_date', 'today')}\n\n"
         f"Visit note data:\n{note_context}"
     )
-    llm_data = _call_llm_json(client, AVS_SYSTEM_PROMPT, user_content, "avs")
+    llm_data = _call_llm_json(secrets, AVS_SYSTEM_PROMPT, user_content, "avs")
 
-    return render_avs(
+    html = render_avs(
         llm_data=llm_data,
         patient_info=patient_info,
         medications=medications or [],
         plan_items=plan_items or [],
     )
+    return html + MOCK_DISCLAIMER if _is_mock_provider(secrets) else html

@@ -245,7 +245,9 @@ def render_since_last_visit(
             flag = lab.get("flag", "")
             flag_html = f' <span class="lab-flag">[{_esc(flag)}]</span>' if flag else ""
             ref_html = f" (ref: {ref})" if ref else ""
-            rows.append(f"<li><strong>{name}</strong>: {value} {units}{ref_html}{flag_html}</li>")
+            date = _esc(lab.get("date", ""))
+            date_html = f" on {date}" if date else ""
+            rows.append(f"<li><strong>{name}</strong>: {value} {units}{ref_html}{flag_html}{date_html}</li>")
         lab_html = f'<ul>{"".join(rows)}</ul>'
         if lab_interpretation:
             lab_html += f'<div class="banner banner-warning"><div class="banner-header">Trend</div><p>{_esc(lab_interpretation)}</p></div>'

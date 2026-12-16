@@ -132,6 +132,7 @@ def test_generate_since_last_visit_success():
     with (
         patch("visit_summaries.protocols.summary_api.get_most_recent_locked_note", return_value=mock_note),
         patch("visit_summaries.protocols.summary_api.Note") as MockNote,
+        patch("visit_summaries.protocols.summary_api.get_interim_activity", return_value={}),
         patch("visit_summaries.protocols.summary_api.build_interim_context_for_llm", return_value="interim"),
         patch("visit_summaries.protocols.summary_api.generate_since_last_visit_summary", return_value="<div>Interim</div>"),
     ):
@@ -217,6 +218,7 @@ def test_generate_since_last_visit_returns_date_range():
     with (
         patch("visit_summaries.protocols.summary_api.get_most_recent_locked_note", return_value=mock_note),
         patch("visit_summaries.protocols.summary_api.Note") as MockNote,
+        patch("visit_summaries.protocols.summary_api.get_interim_activity", return_value={}),
         patch("visit_summaries.protocols.summary_api.build_interim_context_for_llm", return_value="interim"),
         patch("visit_summaries.protocols.summary_api.generate_since_last_visit_summary", return_value="<div>ok</div>"),
     ):
@@ -234,6 +236,7 @@ def test_generate_since_last_visit_no_current_note_falls_back_to_now():
     mock_note.datetime_of_service = "2025-02-01T09:00:00"
     with (
         patch("visit_summaries.protocols.summary_api.get_most_recent_locked_note", return_value=mock_note),
+        patch("visit_summaries.protocols.summary_api.get_interim_activity", return_value={}),
         patch("visit_summaries.protocols.summary_api.build_interim_context_for_llm", return_value="interim"),
         patch("visit_summaries.protocols.summary_api.generate_since_last_visit_summary", return_value="<div>ok</div>"),
     ):

@@ -30,7 +30,7 @@ Summaries call a configurable LLM provider. Set these as plugin secrets. When a 
 |--------|----------|-------------|
 | `LLM_PROVIDER` | Yes, unless mock | One of `anthropic`, `openai`, `google`, or `mock` |
 | `LLM_API_KEY` | Yes, unless mock | API key for the selected provider |
-| `LLM_MODEL` | No | Model override. Defaults to `claude-sonnet-4-5-20250929` for Anthropic, `gpt-4o` for OpenAI, and `models/gemini-2.0-flash` for Google |
+| `LLM_MODEL` | No | Model override. Defaults to `claude-sonnet-5-5` for Anthropic, `gpt-4o` for OpenAI, and `models/gemini-2.0-flash` for Google |
 
 Which of the three summary features are active is controlled from the Visit Summary Config app, opened from the bento grid app drawer in the top right corner. Each feature can be toggled independently. Configuration is stored in the plugin cache and persists across restarts and reinstalls.
 
@@ -48,7 +48,7 @@ The Previous Visit tab inside a note, showing an AI generated recap of the patie
 
 ## Mock mode
 
-For local development and testing without API keys, set `LLM_PROVIDER` to `mock`. This returns fixed HTML for all three summary types so layout, styling, and integration work needs no LLM calls. Mock responses carry a small disclaimer that the data is not real. Set `LLM_PROVIDER` to `mock`, leave `LLM_API_KEY` blank, and any summary tab or button renders the mock content immediately.
+For local development and testing without API keys, set `LLM_PROVIDER` to `mock`. The summaries then show the patient's chart data through the same queries and rendering a real provider uses, and only the text an LLM would write is replaced by sample text. Each summary carries a small disclaimer that mock mode is on. Set `LLM_PROVIDER` to `mock`, leave `LLM_API_KEY` blank, and any summary tab or button renders immediately.
 
 ## How it works
 
@@ -56,13 +56,17 @@ The Previous Visit and Since Last Visit features render as tabs in the note body
 
 The Generate AVS button opens a centered modal with a spinner, then renders a patient friendly summary. The modal has an edit mode that swaps text for auto sizing textareas with add and remove controls on the list sections, an accept path that writes edits back and marks the summary AI Assisted, and a print view that hides controls and enables color output.
 
+One query function, `get_interim_activity`, feeds both the LLM prompt and the rendered Since Last Visit tab, so the two cannot disagree.
+
+Anthropic calls go through a small adapter over the SDK client. It leaves out `temperature`, which current Claude models reject, and it reads the text of the reply even when the model thinks first. Requests use low effort because the SDK stops HTTP calls after 30 seconds.
+
 ## Tab visibility
 
 The note body tabs have visibility conditions beyond the feature toggle. Previous Visit checks whether a locked note exists chronologically before the current note, filtering on the service date so future notes are never returned, and hides itself for a new patient or a first note. Since Last Visit checks for that prior locked note and also for interim activity in the window, running an existence check across labs, medication starts, medication stops, conditions, completed tasks, and appointments, short circuiting on the first match, and hides itself when no activity exists.
 
 ## Data extraction notes
 
-Canvas diagnose commands store data in a nested format with ICD-10 and SNOMED entries. The plugin filters for ICD codes and falls back to the diagnose text when coding is absent. Conditions frequently have a null onset date, so the Since Last Visit query falls back to the created column using a table qualified raw SQL clause, because the SDK Condition model does not expose that column as an ORM field, and it uses datetime strings rather than date strings to catch same day conditions. Questionnaire commands embed the options and the selected numeric answer, and the plugin resolves the number to its label.
+Canvas diagnose commands store data in a nested format with ICD-10 and SNOMED entries. The plugin filters for ICD codes and falls back to the diagnose text when coding is absent. Conditions frequently have a null onset date, so the Since Last Visit query falls back to the created column using a table qualified raw SQL clause, because the SDK Condition model does not expose that column as an ORM field, and it uses datetime strings rather than date strings to catch same day conditions. Questionnaire commands embed the options and the selected numeric answer, and the plugin resolves the number to its label. Lab names and drug names come from the codings of the lab value and the medication. Other Encounters leaves out appointments that start at the same moment as either visit, because those belong to the visits themselves, and records entered in error are skipped.
 
 ## Project structure
 
@@ -77,9 +81,10 @@ visit_summaries/
     config_api.py          ConfigApi, SimpleAPI endpoints
     summary_api.py         SummaryApi loading pages and SummaryGenerateApi generation
   helpers/
+    anthropic_client.py    Adapter over the SDK Anthropic client for current models
     config_store.py        Feature toggle read and write via plugin cache
     llm_service.py         LLM client wrapper, prompt templates, config validation
-    mock_llm.py            Fixed mock responses for all three summary types
+    mock_llm.py            Sample LLM replies for mock mode
     note_queries.py        Data queries for note context, interim activity, visibility
     styles.py              Shared CSS variables, base rules, print media styles
     summary_renderer.py    Deterministic HTML rendering from structured LLM JSON
