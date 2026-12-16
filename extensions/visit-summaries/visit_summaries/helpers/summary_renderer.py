@@ -188,13 +188,11 @@ def render_previous_visit(
         med_items = []
         for med in medications:
             name = med.get("name", "")
-            dose = med.get("dose", "")
             sig = med.get("sig", "")
             status = med.get("status", "")
-            name_dose = f"{name} {dose}".strip()
             sig_str = f" - {_esc(sig)}" if sig else ""
             status_str = f' <span class="badge">{_esc(status)}</span>' if status else ""
-            med_items.append(f"<li><strong>{_esc(name_dose)}</strong>{status_str}{sig_str}</li>")
+            med_items.append(f"<li><strong>{_esc(name)}</strong>{status_str}{sig_str}</li>")
         med_html = f'<ul>{"".join(med_items)}</ul>'
     else:
         med_html = '<p class="no-data">None documented</p>'
@@ -338,14 +336,12 @@ def render_avs(
         med_items = []
         for i, med in enumerate(medications):
             name = med.get("name", "")
-            dose = med.get("dose", "")
             schema_key = med.get("schema_key", "")
-            name_dose = f"{name} {dose}".strip()
             instructions = med_phrases[i] if i < len(med_phrases) else med.get("sig", "")
             instr_str = f": {_esc(instructions)}" if instructions else ""
             cmd_badge = _command_badge(schema_key) if schema_key else _item_remove_btn()
             med_items.append(
-                f'<li><span class="avs-item-text"><strong>{_esc(name_dose)}</strong>{instr_str}</span>{cmd_badge}</li>'
+                f'<li><span class="avs-item-text"><strong>{_esc(name)}</strong>{instr_str}</span>{cmd_badge}</li>'
             )
         med_html = f'<ul>{"".join(med_items)}</ul>'
     else:

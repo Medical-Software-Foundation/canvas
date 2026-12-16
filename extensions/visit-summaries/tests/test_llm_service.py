@@ -208,7 +208,7 @@ def test_generate_avs_success():
             "Note context",
             patient_info,
             SECRETS_ANTHROPIC,
-            medications=[{"name": "Ibuprofen", "dose": "400mg", "sig": "Q6H"}],
+            medications=[{"name": "Ibuprofen 400mg", "sig": "Q6H"}],
             plan_items=["Follow up in 4 weeks"],
         )
 

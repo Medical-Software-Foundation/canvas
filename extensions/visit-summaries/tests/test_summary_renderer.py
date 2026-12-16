@@ -29,7 +29,7 @@ class TestRenderAvs:
                 "provider_name": "Dr. Smith",
             },
             medications=[
-                {"name": "Aspirin", "dose": "81mg", "sig": "daily", "schema_key": "prescribe"},
+                {"name": "Aspirin 81mg", "sig": "daily", "schema_key": "prescribe"},
             ],
             plan_items=[
                 {"text": "Follow up in 2 weeks", "schema_key": "followUp"},
@@ -65,7 +65,7 @@ class TestRenderAvs:
         assert "avs-provenance" in html
 
     def test_medication_without_schema_key_has_item_remove(self):
-        meds = [{"name": "Vitamin D", "dose": "1000IU", "sig": "daily", "schema_key": ""}]
+        meds = [{"name": "Vitamin D 1000IU", "sig": "daily", "schema_key": ""}]
         html = self._base_call(medications=meds, llm_data={"medications": ["Take daily"]})
         med_section = html.split('data-section="medications"')[1].split('data-section="')[0]
         assert "item-remove" in med_section
@@ -179,13 +179,13 @@ class TestRenderPreviousVisit:
         assert "Headache" in html
 
     def test_medications_with_data(self):
-        meds = [{"name": "Amoxicillin", "dose": "500mg", "sig": "Take twice daily"}]
+        meds = [{"name": "Amoxicillin 500mg", "sig": "Take twice daily"}]
         html = self._base_call(medications=meds)
         assert "Amoxicillin 500mg" in html
         assert "Take twice daily" in html
 
     def test_medications_without_sig(self):
-        meds = [{"name": "Ibuprofen", "dose": "200mg"}]
+        meds = [{"name": "Ibuprofen 200mg"}]
         html = self._base_call(medications=meds)
         assert "Ibuprofen 200mg" in html
 

@@ -200,7 +200,6 @@ def test_extract_medications_prescribe():
     meds = extract_medications_from_commands(commands)
     assert len(meds) == 1
     assert meds[0]["name"] == "Amoxicillin 500mg Capsule"
-    assert meds[0]["dose"] == "30"
     assert meds[0]["sig"] == "TID x 10 days"
 
 
@@ -406,13 +405,21 @@ def test_extract_assess_condition_scalar_fallback():
     assert diagnoses[0]["code"] == ""
 
 
-def test_extract_medications_no_dose_no_sig():
-    """Cover branches where dose and sig are missing."""
+def test_quantity_to_dispense_is_not_shown_with_the_medication():
+    """A bare pill count after the drug name reads like a dose."""
+    command = _make_cmd(
+        "prescribe",
+        {"prescribe": {"text": "Metformin 1,000 mg tablet"}, "quantity_to_dispense": "180.0"},
+    )
+    assert "180" not in str(extract_medications_from_commands([command]))
+
+
+def test_extract_medications_no_sig():
+    """Cover the branch where sig is missing."""
     commands = [_make_cmd("prescribe", {"prescribe": {"text": "Aspirin", "value": "111"}})]
     meds = extract_medications_from_commands(commands)
     assert len(meds) == 1
     assert meds[0]["name"] == "Aspirin"
-    assert meds[0]["dose"] == ""
     assert meds[0]["sig"] == ""
 
 
@@ -809,7 +816,6 @@ def test_extract_medications_with_all_fields():
     assert len(meds) == 1
     assert meds[0]["name"] == "Metformin 500mg Tablet"
     assert meds[0]["sig"] == "BID with meals"
-    assert meds[0]["dose"] == "60"
 
 
 def test_extract_medications_medication_statement():

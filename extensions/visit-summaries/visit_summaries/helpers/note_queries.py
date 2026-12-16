@@ -261,7 +261,6 @@ def extract_medications_from_commands(commands: list[Any]) -> list[dict[str, str
             else:
                 name = str(med_field) if med_field else ""
             sig = data.get("sig") or ""
-            dose = data.get("quantity_to_dispense") or ""
             status = data.get("status") or ""
             if not status and cmd.schema_key == "stopMedication":
                 status = "stopped"
@@ -272,7 +271,6 @@ def extract_medications_from_commands(commands: list[Any]) -> list[dict[str, str
                     {
                         "name": str(name),
                         "sig": str(sig),
-                        "dose": str(dose),
                         "status": str(status),
                         "schema_key": cmd.schema_key,
                     }
@@ -499,10 +497,9 @@ def build_note_context_for_llm(note: Note) -> str:
     if meds:
         lines.append("\nMedications:")
         for med in meds:
-            dose_str = f" {med['dose']}" if med["dose"] else ""
             sig_str = f" - {med['sig']}" if med["sig"] else ""
             status_str = f" [{med['status'].upper()}]" if med.get("status") else ""
-            lines.append(f"  - {med['name']}{dose_str}{sig_str}{status_str}")
+            lines.append(f"  - {med['name']}{sig_str}{status_str}")
 
     orders = extract_orders_from_commands(commands)
     if orders:
