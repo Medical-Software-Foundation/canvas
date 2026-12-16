@@ -1,6 +1,7 @@
 """Data query helpers for visit-summaries plugin."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import arrow
@@ -72,25 +73,6 @@ def get_commands_for_note(note: Note, schema_keys: list[str] | None = None) -> l
     return list(qs)
 
 
-def get_lab_reports_in_range(patient_id: str, start_date: Any, end_date: Any) -> list[Any]:
-    """Return lab reports for a patient within a date range."""
-    # Convert arrow.Arrow objects to ISO strings for Django ORM compatibility
-    if hasattr(start_date, "format"):
-        start_date = start_date.format("YYYY-MM-DD")
-    if hasattr(end_date, "format"):
-        end_date = end_date.format("YYYY-MM-DD")
-    reports = (
-        LabReport.objects.filter(
-            patient__id=patient_id,
-            date_performed__gte=start_date,
-            date_performed__lte=end_date,
-        )
-        .prefetch_related("values")
-        .order_by("date_performed")
-    )
-    return list(reports)
-
-
 def extract_vitals_from_commands(commands: list[Any]) -> dict[str, str | None]:
     """
     Parse vitals data out of committed vitals commands.
@@ -143,6 +125,16 @@ def extract_vitals_from_commands(commands: list[Any]) -> dict[str, str | None]:
     return vitals
 
 
+_CODE_SUFFIX_RE = re.compile(r"^(.+?)\s*\(([A-Z]\d[0-9A-Z.]*)\)$")
+
+
+def _split_condition_text(text: str) -> tuple[str, str]:
+    """Split text such as "Other fatigue (R53.83)" into the name and the ICD-10 code."""
+    text = text.strip()
+    match = _CODE_SUFFIX_RE.match(text)
+    return (match.group(1), match.group(2)) if match else (text, "")
+
+
 def extract_assess_plan_from_commands(commands: list[Any]) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     """
     Extract assess (diagnoses) and plan items from note commands.
@@ -180,8 +172,10 @@ def extract_assess_plan_from_commands(commands: list[Any]) -> tuple[list[dict[st
             elif data.get("condition"):
                 cond = data["condition"]
                 if isinstance(cond, dict):
-                    display = (cond.get("text") or cond.get("display") or "").strip()
-                    code = str(cond.get("value", ""))
+                    # The value is the database id of the condition. The code is only in the text.
+                    display, code = _split_condition_text(
+                        str(cond.get("text") or cond.get("display") or "")
+                    )
                     if display:
                         diagnoses.append({"code": code, "display": display, "tag": ""})
                 elif cond:
@@ -546,49 +540,124 @@ def _format_day(value: Any) -> str:
     return arrow.get(value).format("MMM D, YYYY") if value else ""
 
 
-def _get_lab_values(patient_id: str, since_date: Any, until_date: Any) -> list[dict[str, str]]:
-    """Return one row per lab value reported in the date range."""
+def get_interim_end(current_note_id: str | None) -> Any:
+    """Return when the current visit starts, or now when that is unknown."""
+    note = Note.objects.filter(dbid=current_note_id).first() if current_note_id else None
+    if note and note.datetime_of_service:
+        return arrow.get(note.datetime_of_service)
+    return arrow.now()
+
+
+def _conditions_resolved_in(note: Note) -> list[int]:
+    """Return ids of conditions that a note resolved."""
+    commands = note.commands.filter(schema_key="resolveCondition")
+    values = [((c.data or {}).get("condition") or {}).get("value") for c in commands]
+    return [int(str(v)) for v in values if str(v).isdigit()]
+
+
+def _interim_querysets(patient_id: str, prior_note: Note, until_date: Any) -> dict[str, Any]:
+    """Return one queryset per kind of activity between the prior visit and until_date.
+
+    What the prior note itself changed is left out. Those rows are saved while that
+    visit is in progress, after its start, so dates alone cannot tell them apart.
+    """
+    since = arrow.get(prior_note.datetime_of_service)
+    until = arrow.get(until_date)
+    since_day, until_day = since.format("YYYY-MM-DD"), until.format("YYYY-MM-DD")
+    since_time = since.format("YYYY-MM-DDTHH:mm:ssZ")
+    until_time = until.format("YYYY-MM-DDTHH:mm:ssZ")
+
+    medications = Medication.objects.filter(
+        patient__id=patient_id, entered_in_error__isnull=True
+    ).prefetch_related("codings")
+    conditions = Condition.objects.filter(
+        patient__id=patient_id, entered_in_error__isnull=True
+    ).prefetch_related("codings")
+    linked = {"medication__isnull": False}
+
+    return {
+        "lab_reports": LabReport.objects.filter(
+            patient__id=patient_id,
+            date_performed__gte=since_time,
+            date_performed__lte=until_time,
+        )
+        .prefetch_related("values__codings")
+        .order_by("date_performed"),
+        "started_medications": medications.filter(
+            start_date__gte=since_time, start_date__lte=until_time
+        )
+        .exclude(dbid__in=prior_note.prescriptions.filter(**linked).values("medication_id"))
+        .exclude(
+            dbid__in=prior_note.medication_statements.filter(**linked).values("medication_id")
+        ),
+        "stopped_medications": medications.filter(
+            end_date__gte=since_time, end_date__lte=until_time
+        ).exclude(
+            dbid__in=prior_note.stopped_medications.filter(**linked).values("medication_id")
+        ),
+        "new_conditions": conditions.extra(
+            where=[
+                "((onset_date >= %s AND onset_date <= %s) OR (onset_date IS NULL AND canvas_sdk_data_api_condition_001.created >= %s AND canvas_sdk_data_api_condition_001.created <= %s))"
+            ],
+            params=[since_day, until_day, since_time, until_time],
+        ).exclude(
+            dbid__in=prior_note.commands.filter(
+                anchor_object_type="condition", anchor_object_dbid__isnull=False
+            ).values("anchor_object_dbid")
+        ),
+        "resolved_conditions": conditions.filter(
+            resolution_date__gte=since_day, resolution_date__lte=until_day
+        ).exclude(dbid__in=_conditions_resolved_in(prior_note)),
+        "completed_tasks": Task.objects.filter(
+            patient__id=patient_id,
+            status=TaskStatus.COMPLETED,
+            modified__gte=since_time,
+            modified__lte=until_time,
+        ),
+        # An appointment starts at the same moment as its note, so an inclusive range
+        # would list the two visits themselves as other encounters.
+        "other_encounters": Appointment.objects.filter(
+            patient__id=patient_id,
+            entered_in_error__isnull=True,
+            start_time__gt=since_time,
+            start_time__lt=until_time,
+        ).select_related("provider", "note_type"),
+    }
+
+
+def has_interim_activity(patient_id: str, prior_note: Note, until_date: Any) -> bool:
+    """Check whether the Since Last Visit tab would have anything to list."""
+    querysets = _interim_querysets(patient_id, prior_note, until_date)
+    return any(queryset.exists() for queryset in querysets.values())
+
+
+def _lab_rows(report: LabReport) -> list[dict[str, str]]:
+    """Return one row per value of a lab report."""
     rows: list[dict[str, str]] = []
-    for report in get_lab_reports_in_range(patient_id, since_date, until_date):
-        for value in report.values.all():
-            # The SDK keeps the test name on the coding, LabValue has no name field.
-            coding = value.codings.first()
-            rows.append(
-                {
-                    "name": (coding.name if coding else "") or "Unnamed test",
-                    "value": value.value or "",
-                    "units": value.units or "",
-                    "reference_range": value.reference_range or "",
-                    "flag": value.abnormal_flag or "",
-                    "date": _format_day(report.date_performed),
-                }
-            )
+    for value in report.values.all():
+        # The SDK keeps the test name on the coding, LabValue has no name field.
+        coding = next(iter(value.codings.all()), None)
+        rows.append(
+            {
+                "name": (coding.name if coding else "") or "Unnamed test",
+                "value": value.value or "",
+                "units": value.units or "",
+                "reference_range": value.reference_range or "",
+                "flag": value.abnormal_flag or "",
+                "date": _format_day(report.date_performed),
+            }
+        )
     return rows
 
 
-def _medication_name(medication: Any) -> str:
+def _medication_name(medication: Medication) -> str:
     """Return the drug name. clinical_quantity_description only describes the quantity."""
-    coding = medication.codings.first()
+    coding = next(iter(medication.codings.all()), None)
     name = coding.display if coding else ""
     return name or medication.clinical_quantity_description or "Unknown medication"
 
 
-def _get_medication_changes(
-    patient_id: str, since_date: Any, until_date: Any
-) -> dict[str, list[str]]:
-    """Return medications started and stopped in the date range."""
-    medications = Medication.objects.filter(
-        patient__id=patient_id, entered_in_error__isnull=True
-    ).prefetch_related("codings")
-    started = medications.filter(start_date__gte=since_date, start_date__lte=until_date)
-    stopped = medications.filter(end_date__gte=since_date, end_date__lte=until_date)
-    return {
-        "new": [f"{_medication_name(m)} (started {_format_day(m.start_date)})" for m in started],
-        "stopped": [f"{_medication_name(m)} (stopped {_format_day(m.end_date)})" for m in stopped],
-    }
-
-
-def _condition_label(condition: Any) -> str:
+def _condition_label(condition: Condition) -> str:
     """Return the condition display with its code, preferring the ICD-10 coding."""
     codings = list(condition.codings.all())
     icd = [c for c in codings if "ICD" in c.system.upper()]
@@ -598,153 +667,44 @@ def _condition_label(condition: Any) -> str:
     return f"{display} ({code})" if code else display
 
 
-def _get_condition_changes(
-    patient_id: str,
-    since_date: Any,
-    until_date: Any,
-    since_datetime: Any,
-    until_datetime: Any,
-) -> dict[str, list[str]]:
-    """Return conditions that are new or resolved in the date range."""
-    conditions = Condition.objects.filter(
-        patient__id=patient_id, entered_in_error__isnull=True
-    ).prefetch_related("codings")
-    new = conditions.extra(
-        where=[
-            "((onset_date >= %s AND onset_date <= %s) OR (onset_date IS NULL AND canvas_sdk_data_api_condition_001.created >= %s AND canvas_sdk_data_api_condition_001.created <= %s))"
-        ],
-        params=[since_date, until_date, since_datetime, until_datetime],
-    )
-    resolved = conditions.filter(resolution_date__gte=since_date, resolution_date__lte=until_date)
-    return {
-        "new": [_condition_label(c) for c in new],
-        "resolved": [_condition_label(c) for c in resolved],
-    }
+def _encounter_label(appointment: Appointment) -> str:
+    """Return the visit type, provider, date, and status of an appointment."""
+    visit_type = appointment.note_type.name if appointment.note_type else ""
+    label = appointment.description or visit_type or "Appointment"
+    provider = ""
+    if appointment.provider:
+        first, last = appointment.provider.first_name, appointment.provider.last_name
+        name = f"{first or ''} {last or ''}".strip()
+        provider = f" with {name}" if name else ""
+    status = f" [{appointment.status}]" if appointment.status else ""
+    return f"{label}{provider} on {_format_day(appointment.start_time)}{status}"
 
 
-def _get_completed_tasks(patient_id: str, since_date: Any, until_date: Any) -> list[str]:
-    """Return titles of tasks completed in the date range."""
-    tasks = Task.objects.filter(
-        patient__id=patient_id,
-        status=TaskStatus.COMPLETED,
-        modified__gte=since_date,
-        modified__lte=until_date,
-    )
-    return [task.title or "Untitled task" for task in tasks]
-
-
-def _get_other_encounters(patient_id: str, since_date: Any, until_date: Any) -> list[str]:
-    """Return appointments strictly between the two visits.
-
-    An appointment starts at the same moment as its note, so an inclusive range
-    would list the two visits themselves as other encounters.
-    """
-    appointments = Appointment.objects.filter(
-        patient__id=patient_id,
-        entered_in_error__isnull=True,
-        start_time__gt=since_date,
-        start_time__lt=until_date,
-    ).select_related("provider", "note_type")
-    encounters: list[str] = []
-    for appt in appointments:
-        visit_type = appt.note_type.name if appt.note_type else ""
-        label = appt.description or visit_type or "Appointment"
-        provider = ""
-        if appt.provider:
-            name = f"{appt.provider.first_name or ''} {appt.provider.last_name or ''}".strip()
-            provider = f" with {name}" if name else ""
-        status = f" [{appt.status}]" if appt.status else ""
-        encounters.append(f"{label}{provider} on {_format_day(appt.start_time)}{status}")
-    return encounters
-
-
-def has_interim_activity(patient_id: str, since_date: Any, until_date: Any) -> bool:
-    """Check whether any interim clinical activity exists in the date window.
-
-    Runs .exists() on each activity type, short circuiting on the first True.
-    Ordered by most common activity type first to minimize queries.
-    """
-    since_arrow = arrow.get(since_date)
-    until_arrow = arrow.get(until_date)
-    since_iso = since_arrow.format("YYYY-MM-DD")
-    until_iso = until_arrow.format("YYYY-MM-DD")
-    since_dt_iso = since_arrow.format("YYYY-MM-DDTHH:mm:ssZ")
-    until_dt_iso = until_arrow.format("YYYY-MM-DDTHH:mm:ssZ")
-
-    if LabReport.objects.filter(
-        patient__id=patient_id,
-        date_performed__gte=since_dt_iso,
-        date_performed__lte=until_dt_iso,
-    ).exists():
-        return True
-
-    if Medication.objects.filter(
-        patient__id=patient_id,
-        entered_in_error__isnull=True,
-        start_date__gte=since_dt_iso,
-        start_date__lte=until_dt_iso,
-    ).exists():
-        return True
-
-    if Medication.objects.filter(
-        patient__id=patient_id,
-        entered_in_error__isnull=True,
-        end_date__gte=since_dt_iso,
-        end_date__lte=until_dt_iso,
-    ).exists():
-        return True
-
-    if Condition.objects.filter(
-        patient__id=patient_id,
-        entered_in_error__isnull=True,
-    ).extra(
-        where=[
-            "((onset_date >= %s AND onset_date <= %s) OR (onset_date IS NULL AND canvas_sdk_data_api_condition_001.created >= %s AND canvas_sdk_data_api_condition_001.created <= %s))"
-        ],
-        params=[since_iso, until_iso, since_dt_iso, until_dt_iso],
-    ).exists():
-        return True
-
-    if Task.objects.filter(
-        patient__id=patient_id,
-        status=TaskStatus.COMPLETED,
-        modified__gte=since_dt_iso,
-        modified__lte=until_dt_iso,
-    ).exists():
-        return True
-
-    if Appointment.objects.filter(
-        patient__id=patient_id,
-        entered_in_error__isnull=True,
-        start_time__gt=since_dt_iso,
-        start_time__lt=until_dt_iso,
-    ).exists():
-        return True
-
-    return False
-
-
-def get_interim_activity(patient_id: str, since_date: Any, until_date: Any) -> dict[str, Any]:
-    """Return clinical activity between two visits.
+def get_interim_activity(patient_id: str, prior_note: Note, until_date: Any) -> dict[str, Any]:
+    """Return clinical activity between the prior visit and until_date.
 
     This is the single source for both the LLM prompt and the rendered summary.
     The keys match the arguments of generate_since_last_visit_summary.
     """
-    since_arrow = arrow.get(since_date)
-    until_arrow = arrow.get(until_date)
-    since_iso = since_arrow.format("YYYY-MM-DD")
-    until_iso = until_arrow.format("YYYY-MM-DD")
-    since_dt_iso = since_arrow.format("YYYY-MM-DDTHH:mm:ssZ")
-    until_dt_iso = until_arrow.format("YYYY-MM-DDTHH:mm:ssZ")
-
+    found = _interim_querysets(patient_id, prior_note, until_date)
     return {
-        "lab_reports": _get_lab_values(patient_id, since_dt_iso, until_dt_iso),
-        "medication_changes": _get_medication_changes(patient_id, since_dt_iso, until_dt_iso),
-        "condition_changes": _get_condition_changes(
-            patient_id, since_iso, until_iso, since_dt_iso, until_dt_iso
-        ),
-        "completed_tasks": _get_completed_tasks(patient_id, since_dt_iso, until_dt_iso),
-        "other_encounters": _get_other_encounters(patient_id, since_dt_iso, until_dt_iso),
+        "lab_reports": [row for report in found["lab_reports"] for row in _lab_rows(report)],
+        "medication_changes": {
+            "new": [
+                f"{_medication_name(m)} (started {_format_day(m.start_date)})"
+                for m in found["started_medications"]
+            ],
+            "stopped": [
+                f"{_medication_name(m)} (stopped {_format_day(m.end_date)})"
+                for m in found["stopped_medications"]
+            ],
+        },
+        "condition_changes": {
+            "new": [_condition_label(c) for c in found["new_conditions"]],
+            "resolved": [_condition_label(c) for c in found["resolved_conditions"]],
+        },
+        "completed_tasks": [task.title or "Untitled task" for task in found["completed_tasks"]],
+        "other_encounters": [_encounter_label(a) for a in found["other_encounters"]],
     }
 
 

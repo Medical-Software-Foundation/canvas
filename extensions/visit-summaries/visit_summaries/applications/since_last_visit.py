@@ -1,12 +1,14 @@
 """NoteApplication tab for Since Your Last Visit."""
-import arrow
-
 from canvas_sdk.effects import Effect
 from canvas_sdk.effects.launch_modal import LaunchModalEffect
 from canvas_sdk.handlers.application import NoteApplication
 
 from visit_summaries.helpers.config_store import is_feature_enabled
-from visit_summaries.helpers.note_queries import get_most_recent_locked_note, has_interim_activity
+from visit_summaries.helpers.note_queries import (
+    get_interim_end,
+    get_most_recent_locked_note,
+    has_interim_activity,
+)
 
 
 class SinceLastVisitApp(NoteApplication):
@@ -23,11 +25,7 @@ class SinceLastVisitApp(NoteApplication):
         prior_note = get_most_recent_locked_note(patient_id, exclude_note_id=note_id)
         if not prior_note or not prior_note.datetime_of_service:
             return False
-        return has_interim_activity(
-            patient_id,
-            prior_note.datetime_of_service,
-            arrow.now(),
-        )
+        return has_interim_activity(patient_id, prior_note, get_interim_end(note_id))
 
     def handle(self) -> list[Effect]:
         patient_id = self.event.target.id

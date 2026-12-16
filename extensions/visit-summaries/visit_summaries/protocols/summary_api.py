@@ -30,6 +30,7 @@ from visit_summaries.helpers.note_queries import (
     format_service_date,
     get_commands_for_note,
     get_interim_activity,
+    get_interim_end,
     get_most_recent_locked_note,
 )
 from visit_summaries.helpers.styles import SHARED_CSS
@@ -158,13 +159,9 @@ class SummaryGenerateApi(StaffSessionAuthMixin, SimpleAPI):
             return [JSONResponse({"html": "<p class='no-data'>No prior locked notes found.</p>"}, status_code=HTTPStatus.OK)]
 
         since_date = arrow.get(prior_note.datetime_of_service)
-        current_note = Note.objects.filter(dbid=note_id).first() if note_id else None
-        if current_note and current_note.datetime_of_service:
-            until_date = arrow.get(current_note.datetime_of_service)
-        else:
-            until_date = arrow.now()
+        until_date = get_interim_end(note_id)
 
-        activity = get_interim_activity(patient_id, since_date, until_date)
+        activity = get_interim_activity(patient_id, prior_note, until_date)
         interim_context = build_interim_context_for_llm(activity, since_date, until_date)
         summary_html = generate_since_last_visit_summary(interim_context, self.secrets, **activity)
 

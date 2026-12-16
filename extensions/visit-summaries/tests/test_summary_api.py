@@ -2,6 +2,7 @@
 from http import HTTPStatus
 from unittest.mock import MagicMock, patch
 
+import arrow
 import pytest
 
 from canvas_sdk.effects.simple_api import HTMLResponse, JSONResponse
@@ -131,14 +132,11 @@ def test_generate_since_last_visit_success():
     mock_note.datetime_of_service = "2025-02-01T09:00:00"
     with (
         patch("visit_summaries.protocols.summary_api.get_most_recent_locked_note", return_value=mock_note),
-        patch("visit_summaries.protocols.summary_api.Note") as MockNote,
+        patch("visit_summaries.protocols.summary_api.get_interim_end", return_value=arrow.get("2025-03-01T09:00:00")),
         patch("visit_summaries.protocols.summary_api.get_interim_activity", return_value={}),
         patch("visit_summaries.protocols.summary_api.build_interim_context_for_llm", return_value="interim"),
         patch("visit_summaries.protocols.summary_api.generate_since_last_visit_summary", return_value="<div>Interim</div>"),
     ):
-        mock_current = MagicMock()
-        mock_current.datetime_of_service = "2025-03-01T09:00:00"
-        MockNote.objects.filter.return_value.first.return_value = mock_current
         result = api.generate_since_last_visit()
     assert b"Interim" in result[0].content
 
@@ -217,14 +215,11 @@ def test_generate_since_last_visit_returns_date_range():
     mock_note.datetime_of_service = "2025-02-01T09:00:00"
     with (
         patch("visit_summaries.protocols.summary_api.get_most_recent_locked_note", return_value=mock_note),
-        patch("visit_summaries.protocols.summary_api.Note") as MockNote,
+        patch("visit_summaries.protocols.summary_api.get_interim_end", return_value=arrow.get("2025-02-01T09:00:00")),
         patch("visit_summaries.protocols.summary_api.get_interim_activity", return_value={}),
         patch("visit_summaries.protocols.summary_api.build_interim_context_for_llm", return_value="interim"),
         patch("visit_summaries.protocols.summary_api.generate_since_last_visit_summary", return_value="<div>ok</div>"),
     ):
-        mock_current = MagicMock()
-        mock_current.datetime_of_service = "2025-02-01T09:00:00"
-        MockNote.objects.filter.return_value.first.return_value = mock_current
         result = api.generate_since_last_visit()
     assert b"date_range" in result[0].content
     assert b"same day" in result[0].content

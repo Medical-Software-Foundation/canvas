@@ -40,6 +40,7 @@ def test_visible_returns_false_when_no_interim_activity():
     with (
         patch("visit_summaries.applications.since_last_visit.is_feature_enabled", return_value=True),
         patch("visit_summaries.applications.since_last_visit.get_most_recent_locked_note", return_value=mock_note),
+        patch("visit_summaries.applications.since_last_visit.get_interim_end"),
         patch("visit_summaries.applications.since_last_visit.has_interim_activity", return_value=False),
     ):
         assert handler.visible() is False
@@ -52,6 +53,7 @@ def test_visible_returns_true_when_locked_note_and_activity_exist():
     with (
         patch("visit_summaries.applications.since_last_visit.is_feature_enabled", return_value=True),
         patch("visit_summaries.applications.since_last_visit.get_most_recent_locked_note", return_value=mock_note),
+        patch("visit_summaries.applications.since_last_visit.get_interim_end"),
         patch("visit_summaries.applications.since_last_visit.has_interim_activity", return_value=True),
     ):
         assert handler.visible() is True

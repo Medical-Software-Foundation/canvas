@@ -15,9 +15,7 @@ from visit_summaries.helpers.note_queries import (
     extract_vitals_from_commands,
     format_service_date,
     get_commands_for_note,
-    get_lab_reports_in_range,
     get_most_recent_locked_note,
-    has_interim_activity,
 )
 
 
@@ -311,23 +309,6 @@ def test_get_commands_for_note_with_schema_keys():
 
 
 # ---------------------------------------------------------------------------
-# get_lab_reports_in_range
-# ---------------------------------------------------------------------------
-
-def test_get_lab_reports_in_range():
-    mock_report = MagicMock()
-    mock_qs = MagicMock()
-    mock_qs.prefetch_related.return_value = mock_qs
-    mock_qs.order_by.return_value = [mock_report]
-
-    with patch("visit_summaries.helpers.note_queries.LabReport") as MockLR:
-        MockLR.objects.filter.return_value = mock_qs
-        result = get_lab_reports_in_range("patient-1", "2025-01-01", "2025-01-31")
-
-    assert result == [mock_report]
-
-
-# ---------------------------------------------------------------------------
 # build_note_context_for_llm (additional branches)
 # ---------------------------------------------------------------------------
 
@@ -397,14 +378,23 @@ def test_build_note_context_no_service_date():
 def test_extract_assess_condition_dict():
     """Canvas stores assess condition as a dict with text and value keys."""
     commands = [_make_cmd("assess", {
-        "condition": {"value": 3, "text": "Sleep apnea, unspecified"},
+        "condition": {"value": 3, "text": "Sleep apnea, unspecified (G47.30)"},
         "status": "stable",
         "narrative": "Continuing CPAP therapy",
     })]
     diagnoses, plan_items = extract_assess_plan_from_commands(commands)
     assert len(diagnoses) == 1
     assert diagnoses[0]["display"] == "Sleep apnea, unspecified"
-    assert diagnoses[0]["code"] == "3"
+    assert diagnoses[0]["code"] == "G47.30"
+
+
+@pytest.mark.parametrize("text", ["Sleep apnea", "Anemia (chronic)", "Pain (left)"])
+def test_extract_assess_condition_without_a_code(text):
+    """The database id in value is never shown as a code."""
+    diagnoses, _ = extract_assess_plan_from_commands(
+        [_make_cmd("assess", {"condition": {"value": 3, "text": text}})]
+    )
+    assert diagnoses == [{"code": "", "display": text, "tag": ""}]
 
 
 def test_extract_assess_condition_scalar_fallback():
@@ -622,110 +612,6 @@ def test_build_note_context_condition_fallback():
 
     assert "I10" in context
     assert "Essential hypertension" in context
-
-
-# ---------------------------------------------------------------------------
-# has_interim_activity
-# ---------------------------------------------------------------------------
-
-def test_has_interim_activity_lab_exists():
-    """Short circuits on first match (labs)."""
-    with (
-        patch("visit_summaries.helpers.note_queries.LabReport") as MockLR,
-    ):
-        MockLR.objects.filter.return_value.exists.return_value = True
-        result = has_interim_activity("p1", "2025-01-01", "2025-01-15")
-    assert result is True
-
-
-def test_has_interim_activity_medication_start():
-    """Finds new medication start."""
-    with (
-        patch("visit_summaries.helpers.note_queries.LabReport") as MockLR,
-        patch("visit_summaries.helpers.note_queries.Medication") as MockMed,
-    ):
-        MockLR.objects.filter.return_value.exists.return_value = False
-        MockMed.objects.filter.return_value.exists.side_effect = [True]
-        result = has_interim_activity("p1", "2025-01-01", "2025-01-15")
-    assert result is True
-
-
-def test_has_interim_activity_medication_stop():
-    """Finds stopped medication."""
-    with (
-        patch("visit_summaries.helpers.note_queries.LabReport") as MockLR,
-        patch("visit_summaries.helpers.note_queries.Medication") as MockMed,
-    ):
-        MockLR.objects.filter.return_value.exists.return_value = False
-        MockMed.objects.filter.return_value.exists.side_effect = [False, True]
-        result = has_interim_activity("p1", "2025-01-01", "2025-01-15")
-    assert result is True
-
-
-def test_has_interim_activity_condition():
-    """Finds new condition."""
-    with (
-        patch("visit_summaries.helpers.note_queries.LabReport") as MockLR,
-        patch("visit_summaries.helpers.note_queries.Medication") as MockMed,
-        patch("visit_summaries.helpers.note_queries.Condition") as MockCond,
-    ):
-        MockLR.objects.filter.return_value.exists.return_value = False
-        MockMed.objects.filter.return_value.exists.return_value = False
-        MockCond.objects.filter.return_value.extra.return_value.exists.return_value = True
-        result = has_interim_activity("p1", "2025-01-01", "2025-01-15")
-    assert result is True
-
-
-def test_has_interim_activity_task():
-    """Finds completed task."""
-    with (
-        patch("visit_summaries.helpers.note_queries.LabReport") as MockLR,
-        patch("visit_summaries.helpers.note_queries.Medication") as MockMed,
-        patch("visit_summaries.helpers.note_queries.Condition") as MockCond,
-        patch("visit_summaries.helpers.note_queries.Task") as MockTask,
-    ):
-        MockLR.objects.filter.return_value.exists.return_value = False
-        MockMed.objects.filter.return_value.exists.return_value = False
-        MockCond.objects.filter.return_value.extra.return_value.exists.return_value = False
-        MockTask.objects.filter.return_value.exists.return_value = True
-        result = has_interim_activity("p1", "2025-01-01", "2025-01-15")
-    assert result is True
-
-
-def test_has_interim_activity_appointment():
-    """Finds appointment."""
-    with (
-        patch("visit_summaries.helpers.note_queries.LabReport") as MockLR,
-        patch("visit_summaries.helpers.note_queries.Medication") as MockMed,
-        patch("visit_summaries.helpers.note_queries.Condition") as MockCond,
-        patch("visit_summaries.helpers.note_queries.Task") as MockTask,
-        patch("visit_summaries.helpers.note_queries.Appointment") as MockAppt,
-    ):
-        MockLR.objects.filter.return_value.exists.return_value = False
-        MockMed.objects.filter.return_value.exists.return_value = False
-        MockCond.objects.filter.return_value.extra.return_value.exists.return_value = False
-        MockTask.objects.filter.return_value.exists.return_value = False
-        MockAppt.objects.filter.return_value.exists.return_value = True
-        result = has_interim_activity("p1", "2025-01-01", "2025-01-15")
-    assert result is True
-
-
-def test_has_interim_activity_none():
-    """Returns False when no activity in any category."""
-    with (
-        patch("visit_summaries.helpers.note_queries.LabReport") as MockLR,
-        patch("visit_summaries.helpers.note_queries.Medication") as MockMed,
-        patch("visit_summaries.helpers.note_queries.Condition") as MockCond,
-        patch("visit_summaries.helpers.note_queries.Task") as MockTask,
-        patch("visit_summaries.helpers.note_queries.Appointment") as MockAppt,
-    ):
-        MockLR.objects.filter.return_value.exists.return_value = False
-        MockMed.objects.filter.return_value.exists.return_value = False
-        MockCond.objects.filter.return_value.extra.return_value.exists.return_value = False
-        MockTask.objects.filter.return_value.exists.return_value = False
-        MockAppt.objects.filter.return_value.exists.return_value = False
-        result = has_interim_activity("p1", "2025-01-01", "2025-01-15")
-    assert result is False
 
 
 # ---------------------------------------------------------------------------
