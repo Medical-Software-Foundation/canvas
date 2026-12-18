@@ -221,7 +221,8 @@ class HospitalizationWebSocket(WebSocketAPI):
     """Authenticates WebSocket connections for hospitalization real-time updates."""
 
     def authenticate(self) -> bool:
-        return True
+        """Only staff sessions subscribe: the chart summary section opens the socket from a staff chart."""
+        return (self.websocket.logged_in_user or {}).get("type") == "Staff"
 
 
 def _serialize_hospitalization(h: Hospitalization) -> dict[str, object]:

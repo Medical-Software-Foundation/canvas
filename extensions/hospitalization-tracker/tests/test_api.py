@@ -415,9 +415,21 @@ def test_get_section_returns_html(mock_objects: MagicMock, mock_render: MagicMoc
 # ---------------------------------------------------------------------------
 
 
-def test_websocket_authenticate_returns_true() -> None:
-    """HospitalizationWebSocket.authenticate() always returns True (Canvas session auth)."""
+def _websocket(headers: dict[str, str]) -> HospitalizationWebSocket:
     mock_event = MagicMock()
-    mock_event.context = {"channel_name": "test-channel", "headers": []}
-    ws = HospitalizationWebSocket(event=mock_event)
+    mock_event.context = {"channel_name": "hospitalization-tracker-patient-abc", "headers": headers}
+    return HospitalizationWebSocket(event=mock_event)
+
+
+def test_websocket_admits_staff_session() -> None:
+    ws = _websocket({"canvas-logged-in-user-id": "staff-1", "canvas-logged-in-user-type": "Staff"})
     assert ws.authenticate() is True
+
+
+def test_websocket_refuses_request_without_session() -> None:
+    assert _websocket({}).authenticate() is False
+
+
+def test_websocket_refuses_patient_session() -> None:
+    ws = _websocket({"canvas-logged-in-user-id": "patient-abc", "canvas-logged-in-user-type": "Patient"})
+    assert ws.authenticate() is False

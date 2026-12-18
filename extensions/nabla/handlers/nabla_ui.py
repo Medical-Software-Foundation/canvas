@@ -160,6 +160,10 @@ class NablaLauncher(ActionButton):
 
 
 class NablaApp(SimpleAPI):
+    # Serves the Nabla UI page and its static assets; the page reads Nabla's tokens from the
+    # launch URL and reads no Canvas data.
+    PUBLIC_ACCESS = True
+
     def authenticate(self, credentials: Credentials) -> bool:
         return True
 
