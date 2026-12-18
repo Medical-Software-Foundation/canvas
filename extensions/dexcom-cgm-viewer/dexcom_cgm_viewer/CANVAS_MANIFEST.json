@@ -1,6 +1,6 @@
 {
     "sdk_version": "0.35.0",
-    "plugin_version": "0.1.0",
+    "plugin_version": "0.1.1",
     "name": "dexcom_cgm_viewer",
     "description": "Pulls Dexcom CGM data into the patient chart via a patient-scoped Application. Magic-link OAuth onboarding, on-demand sync over 7/14/30/90 day windows, glucose chart, time-in-range, and latest reading.",
     "components": {

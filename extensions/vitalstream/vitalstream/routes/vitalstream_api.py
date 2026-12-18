@@ -23,6 +23,8 @@ class CaretakerPortalAPI(SimpleAPI):
     and the request's `patid` field must match an active cached session.
     """
 
+    PUBLIC_ACCESS = True
+
     def authenticate(self, credentials: Credentials) -> bool:
         # Device cannot send Canvas session cookies or API key headers, so
         # the framework auth is bypassed. Actual authorization is enforced

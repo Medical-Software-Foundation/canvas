@@ -48,6 +48,8 @@ def _now() -> dt.datetime:
 class DexcomOAuthAPI(SimpleAPI):
     """Patient-facing OAuth bridge. Auth happens per-handler via JWT/state."""
 
+    PUBLIC_ACCESS = True
+
     def authenticate(self, credentials: Credentials) -> bool:
         """Always accept the request — handlers validate their own tokens."""
         return True

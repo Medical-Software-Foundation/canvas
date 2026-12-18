@@ -93,6 +93,8 @@ def _add_business_days(start: date, days: int) -> date:
 class TwilioInboundAPI(SimpleAPI):
     """Public, signature-gated webhook for inbound patient SMS replies."""
 
+    PUBLIC_ACCESS = True
+
     def authenticate(self, credentials: Credentials) -> bool:
         """Endpoint is public — Twilio cannot present a Canvas session. Using the
         base ``Credentials`` type (not ``APIKeyCredentials``) avoids the
