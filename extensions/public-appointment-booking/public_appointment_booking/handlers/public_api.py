@@ -74,6 +74,7 @@ class PublicBookingAPI(SimpleAPI):
     """Unauthenticated booking API. See the module docstring for the security model."""
 
     PREFIX = "/public"
+    PUBLIC_ACCESS = True
 
     def authenticate(self, credentials: Credentials) -> bool:
         """Public on purpose: these routes serve people who have no Canvas login.

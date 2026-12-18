@@ -70,6 +70,10 @@ class GoogleCalendarAdminAPI(SimpleAPI):
     is what the allow-list checks — a stricter gate than "any staff" since only listed ids are allowed.
     """
 
+    # The class admits every request so a denial can render in the modal; each route checks
+    # _is_admin() before reading anything.
+    PUBLIC_ACCESS = True
+
     def authenticate(self, credentials: Credentials) -> bool:
         # Authorization is handled per-route by _is_admin() using the injected logged-in-user header.
         return True
