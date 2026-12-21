@@ -149,7 +149,8 @@
     },
     "variables": [
         {"name": "simpleapi-api-key", "sensitive": true},
-        {"name": "allowed-staff-keys", "sensitive": false}
+        {"name": "allowed-staff-keys", "sensitive": false},
+        {"name": "namespace_read_write_access_key", "sensitive": true}
     ],
     "secrets": [
         "simpleapi-api-key",
