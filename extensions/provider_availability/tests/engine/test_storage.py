@@ -1,453 +1,310 @@
 """Tests for provider_availability.engine.storage."""
 
-import datetime as dt
-from datetime import date, datetime
-from unittest.mock import MagicMock, call, patch
+from datetime import datetime
 
-import pytest
-
-from provider_availability.engine.models import (
-    AdminBlock,
-    ProviderAvailabilityRule,
-    RecurringBlock,
-    TimeWindow,
-)
+from provider_availability.engine.models import AdminBlock, ProviderAvailabilityRule, RecurringBlock
 from provider_availability.engine.storage import (
-    CACHE_TTL_SECONDS,
-    INDEX_KEY,
-    BLOCK_INDEX_KEY,
-    RECURRING_BLOCK_INDEX_KEY,
-    EVENT_IDS_PREFIX,
-    PRACTICE_TZ_KEY,
-    INSTALL_SENTINEL_KEY,
-    save_rule,
-    get_rule_by_id,
-    get_rules_for_provider,
-    get_all_rules,
+    clear_my_view,
+    clear_provider_timezone,
+    delete_block,
+    delete_recurring_block,
     delete_rule_by_id,
     delete_rules_for_provider,
-    get_event_ids,
-    delete_event_ids,
-    save_block,
-    get_blocks_for_provider,
-    get_block_by_id,
     get_all_blocks,
-    delete_block,
-    save_recurring_block,
-    get_recurring_blocks_for_provider,
-    get_all_recurring_blocks,
-    get_recurring_block_by_id,
-    delete_recurring_block,
-    get_rules_by_group,
-    get_blocks_by_group,
-    get_recurring_blocks_by_group,
-    get_last_sync_date,
-    set_last_sync_date,
-    get_practice_timezone,
-    set_practice_timezone,
-    get_provider_timezone,
-    set_provider_timezone,
-    clear_provider_timezone,
     get_all_provider_timezones,
+    get_all_recurring_blocks,
+    get_all_rules,
+    get_block_by_id,
+    get_blocks_by_group,
+    get_blocks_for_provider,
+    get_expired_snoozes,
+    get_last_sync_date,
+    get_my_view,
+    get_practice_timezone,
+    get_provider_timezone,
+    get_recurring_block_by_id,
+    get_recurring_blocks_by_group,
+    get_recurring_blocks_for_provider,
+    get_rule_by_id,
+    get_rules_by_group,
+    get_rules_for_provider,
+    get_seen_schedulable_ids,
+    get_synced_version,
     is_first_install,
+    is_migration_complete,
     mark_installed,
-    should_refresh_ttls,
-    mark_ttl_refresh_done,
-    refresh_all_ttls,
+    mark_migration_complete,
+    save_block,
+    save_recurring_block,
+    save_rule,
+    set_expired_snoozes,
+    set_last_sync_date,
+    set_my_view,
+    set_practice_timezone,
+    set_provider_timezone,
+    set_seen_schedulable_ids,
+    set_synced_version,
 )
 
 
-# ── Rule CRUD ─────────────────────────────────────────────────────────
+def _block(block_id, provider_id="p1", group_id=""):
+    return AdminBlock(
+        id=block_id,
+        provider_id=provider_id,
+        start=datetime(2026, 1, 1, 9, 0),
+        end=datetime(2026, 1, 1, 12, 0),
+        group_id=group_id,
+    )
 
 
-class TestRuleCRUD:
-    def test_save_and_get_rule(self, patch_cache, sample_rule):
-        save_rule(sample_rule)
-        retrieved = get_rule_by_id(sample_rule.provider_id, sample_rule.id)
-        assert retrieved is not None
-        assert retrieved.id == sample_rule.id
-        assert retrieved.provider_id == sample_rule.provider_id
-
-    def test_get_rule_not_found(self, patch_cache):
-        result = get_rule_by_id("p1", "nonexistent")
-        assert result is None
-
-    def test_get_rules_for_provider(self, patch_cache, sample_rule):
-        save_rule(sample_rule)
-        rules = get_rules_for_provider(sample_rule.provider_id)
-        assert len(rules) == 1
-        assert rules[0].id == sample_rule.id
-
-    def test_get_rules_for_provider_empty(self, patch_cache):
-        rules = get_rules_for_provider("nonexistent")
-        assert rules == []
-
-    def test_get_all_rules(self, patch_cache, sample_rule):
-        save_rule(sample_rule)
-        all_rules = get_all_rules()
-        assert len(all_rules) == 1
-
-    def test_get_all_rules_empty(self, patch_cache):
-        all_rules = get_all_rules()
-        assert all_rules == []
-
-    def test_delete_rule_by_id(self, patch_cache, sample_rule):
-        save_rule(sample_rule)
-        result = delete_rule_by_id(sample_rule.provider_id, sample_rule.id)
-        assert result is True
-        assert get_rule_by_id(sample_rule.provider_id, sample_rule.id) is None
-
-    def test_delete_rules_for_provider(self, patch_cache, sample_rule):
-        save_rule(sample_rule)
-        count = delete_rules_for_provider(sample_rule.provider_id)
-        assert count == 1
-        assert get_rules_for_provider(sample_rule.provider_id) == []
-
-    def test_delete_rules_for_provider_empty(self, patch_cache):
-        count = delete_rules_for_provider("nonexistent")
-        assert count == 0
+# ── Rules ─────────────────────────────────────────────────────────────
 
 
-# ── Event ID mapping ──────────────────────────────────────────────────
+def test_save_and_get_rule_roundtrips_every_field(sample_rule):
+    save_rule(sample_rule)
+    assert get_rule_by_id(sample_rule.provider_id, sample_rule.id).to_dict() == sample_rule.to_dict()
 
 
-class TestEventIDs:
-
-    def test_get_event_ids_empty(self, patch_cache):
-        result = get_event_ids("nonexistent")
-        assert result == []
-
-
-# ── Admin Block CRUD ──────────────────────────────────────────────────
+def test_save_rule_writes_lookup_columns(custom_data):
+    save_rule(ProviderAvailabilityRule(id="r1", provider_id="p1", group_id="g1"))
+    (row,) = custom_data["RuleRecord"].rows
+    assert (row.rule_id, row.provider_id, row.group_id) == ("r1", "p1", "g1")
 
 
-class TestBlockCRUD:
-    def test_save_and_get_block(self, patch_cache, sample_block):
-        save_block(sample_block)
-        retrieved = get_block_by_id(sample_block.provider_id, sample_block.id)
-        assert retrieved is not None
-        assert retrieved.id == sample_block.id
-
-    def test_get_block_not_found(self, patch_cache):
-        result = get_block_by_id("p1", "nonexistent")
-        assert result is None
-
-    def test_get_blocks_for_provider(self, patch_cache, sample_block):
-        save_block(sample_block)
-        blocks = get_blocks_for_provider(sample_block.provider_id)
-        assert len(blocks) == 1
-
-    def test_get_blocks_for_provider_empty(self, patch_cache):
-        blocks = get_blocks_for_provider("nonexistent")
-        assert blocks == []
-
-    def test_get_all_blocks(self, patch_cache, sample_block):
-        save_block(sample_block)
-        all_blocks = get_all_blocks()
-        assert len(all_blocks) == 1
-
-    def test_get_all_blocks_empty(self, patch_cache):
-        all_blocks = get_all_blocks()
-        assert all_blocks == []
-
-    def test_delete_block(self, patch_cache, sample_block):
-        save_block(sample_block)
-        result = delete_block(sample_block.provider_id, sample_block.id)
-        assert result is True
-        assert get_block_by_id(sample_block.provider_id, sample_block.id) is None
+def test_saving_a_rule_again_replaces_its_row(custom_data, sample_rule):
+    save_rule(sample_rule)
+    sample_rule.is_active = False
+    save_rule(sample_rule)
+    assert len(custom_data["RuleRecord"].rows) == 1
+    assert get_rule_by_id(sample_rule.provider_id, sample_rule.id).is_active is False
 
 
-# ── Recurring Block CRUD ──────────────────────────────────────────────
+def test_get_rule_is_scoped_to_its_provider(sample_rule):
+    save_rule(sample_rule)
+    assert get_rule_by_id("another-provider", sample_rule.id) is None
 
 
-class TestRecurringBlockCRUD:
-    def test_save_and_get(self, patch_cache, sample_recurring_block):
-        save_recurring_block(sample_recurring_block)
-        retrieved = get_recurring_block_by_id(
-            sample_recurring_block.provider_id, sample_recurring_block.id
-        )
-        assert retrieved is not None
-        assert retrieved.id == sample_recurring_block.id
+def test_get_rule_not_found():
+    assert get_rule_by_id("p1", "missing") is None
 
-    def test_get_not_found(self, patch_cache):
-        result = get_recurring_block_by_id("p1", "nonexistent")
-        assert result is None
 
-    def test_get_for_provider(self, patch_cache, sample_recurring_block):
-        save_recurring_block(sample_recurring_block)
-        blocks = get_recurring_blocks_for_provider(sample_recurring_block.provider_id)
-        assert len(blocks) == 1
+def test_get_rules_for_provider_returns_only_theirs():
+    save_rule(ProviderAvailabilityRule(id="r1", provider_id="p1"))
+    save_rule(ProviderAvailabilityRule(id="r2", provider_id="p1"))
+    save_rule(ProviderAvailabilityRule(id="r3", provider_id="p2"))
+    assert {r.id for r in get_rules_for_provider("p1")} == {"r1", "r2"}
+    assert get_rules_for_provider("p3") == []
 
-    def test_get_for_provider_empty(self, patch_cache):
-        blocks = get_recurring_blocks_for_provider("nonexistent")
-        assert blocks == []
 
-    def test_get_all(self, patch_cache, sample_recurring_block):
-        save_recurring_block(sample_recurring_block)
-        all_blocks = get_all_recurring_blocks()
-        assert len(all_blocks) == 1
+def test_get_all_rules():
+    assert get_all_rules() == []
+    save_rule(ProviderAvailabilityRule(id="r1", provider_id="p1"))
+    save_rule(ProviderAvailabilityRule(id="r2", provider_id="p2"))
+    assert {r.id for r in get_all_rules()} == {"r1", "r2"}
 
-    def test_get_all_empty(self, patch_cache):
-        all_blocks = get_all_recurring_blocks()
-        assert all_blocks == []
 
-    def test_delete(self, patch_cache, sample_recurring_block):
-        save_recurring_block(sample_recurring_block)
-        result = delete_recurring_block(
-            sample_recurring_block.provider_id, sample_recurring_block.id
-        )
-        assert result is True
-        assert get_recurring_block_by_id(
-            sample_recurring_block.provider_id, sample_recurring_block.id
-        ) is None
+def test_delete_rule_by_id_leaves_other_rules(sample_rule):
+    save_rule(sample_rule)
+    save_rule(ProviderAvailabilityRule(id="other", provider_id=sample_rule.provider_id))
+    assert delete_rule_by_id(sample_rule.provider_id, sample_rule.id) is True
+    assert [r.id for r in get_all_rules()] == ["other"]
+
+
+def test_delete_rules_for_provider_counts_and_keeps_others():
+    save_rule(ProviderAvailabilityRule(id="r1", provider_id="p1"))
+    save_rule(ProviderAvailabilityRule(id="r2", provider_id="p1"))
+    save_rule(ProviderAvailabilityRule(id="r3", provider_id="p2"))
+    assert delete_rules_for_provider("p1") == 2
+    assert [r.id for r in get_all_rules()] == ["r3"]
+    assert delete_rules_for_provider("nobody") == 0
+
+
+# ── One-off blocks ────────────────────────────────────────────────────
+
+
+def test_save_and_get_block_roundtrips(sample_block):
+    save_block(sample_block)
+    assert get_block_by_id(sample_block.provider_id, sample_block.id).to_dict() == sample_block.to_dict()
+
+
+def test_get_block_not_found():
+    assert get_block_by_id("p1", "missing") is None
+
+
+def test_blocks_for_provider_and_all_blocks():
+    save_block(_block("b1", "p1"))
+    save_block(_block("b2", "p2"))
+    assert [b.id for b in get_blocks_for_provider("p1")] == ["b1"]
+    assert {b.id for b in get_all_blocks()} == {"b1", "b2"}
+
+
+def test_delete_block_leaves_other_blocks():
+    save_block(_block("b1"))
+    save_block(_block("b2"))
+    assert delete_block("p1", "b1") is True
+    assert [b.id for b in get_all_blocks()] == ["b2"]
+
+
+# ── Recurring blocks ──────────────────────────────────────────────────
+
+
+def test_save_and_get_recurring_block_roundtrips(custom_data, sample_recurring_block):
+    save_recurring_block(sample_recurring_block)
+    got = get_recurring_block_by_id(sample_recurring_block.provider_id, sample_recurring_block.id)
+    assert got.to_dict() == sample_recurring_block.to_dict()
+    (row,) = custom_data["RecurringBlockMetadataRecord"].rows
+    assert row.hold_type == sample_recurring_block.hold_type
+
+
+def test_get_recurring_block_not_found():
+    assert get_recurring_block_by_id("p1", "missing") is None
+
+
+def test_recurring_blocks_for_provider_and_all():
+    save_recurring_block(RecurringBlock(id="rb1", provider_id="p1"))
+    save_recurring_block(RecurringBlock(id="rb2", provider_id="p2"))
+    assert [b.id for b in get_recurring_blocks_for_provider("p1")] == ["rb1"]
+    assert {b.id for b in get_all_recurring_blocks()} == {"rb1", "rb2"}
+
+
+def test_delete_recurring_block_leaves_others():
+    save_recurring_block(RecurringBlock(id="rb1", provider_id="p1"))
+    save_recurring_block(RecurringBlock(id="rb2", provider_id="p1"))
+    assert delete_recurring_block("p1", "rb1") is True
+    assert [b.id for b in get_all_recurring_blocks()] == ["rb2"]
 
 
 # ── Group lookups ─────────────────────────────────────────────────────
 
 
-class TestGroupLookups:
-    def test_get_rules_by_group(self, patch_cache):
-        rule_a = ProviderAvailabilityRule(
-            id="r1", provider_id="p1", group_id="group-1"
-        )
-        rule_b = ProviderAvailabilityRule(
-            id="r2", provider_id="p2", group_id="group-1"
-        )
-        rule_c = ProviderAvailabilityRule(
-            id="r3", provider_id="p3", group_id="group-2"
-        )
-        save_rule(rule_a)
-        save_rule(rule_b)
-        save_rule(rule_c)
-
-        result = get_rules_by_group("group-1")
-        assert len(result) == 2
-        ids = {r.id for r in result}
-        assert ids == {"r1", "r2"}
-
-    def test_get_blocks_by_group(self, patch_cache):
-        b1 = AdminBlock(
-            id="b1", provider_id="p1",
-            start=datetime(2026, 1, 1, 9, 0), end=datetime(2026, 1, 1, 12, 0),
-            group_id="g1",
-        )
-        b2 = AdminBlock(
-            id="b2", provider_id="p2",
-            start=datetime(2026, 1, 1, 9, 0), end=datetime(2026, 1, 1, 12, 0),
-            group_id="g2",
-        )
-        save_block(b1)
-        save_block(b2)
-
-        result = get_blocks_by_group("g1")
-        assert len(result) == 1
-        assert result[0].id == "b1"
-
-    def test_get_recurring_blocks_by_group(self, patch_cache):
-        rb1 = RecurringBlock(id="rb1", provider_id="p1", group_id="g1")
-        rb2 = RecurringBlock(id="rb2", provider_id="p2", group_id="g1")
-        save_recurring_block(rb1)
-        save_recurring_block(rb2)
-
-        result = get_recurring_blocks_by_group("g1")
-        assert len(result) == 2
+def test_get_rules_by_group():
+    save_rule(ProviderAvailabilityRule(id="r1", provider_id="p1", group_id="group-1"))
+    save_rule(ProviderAvailabilityRule(id="r2", provider_id="p2", group_id="group-1"))
+    save_rule(ProviderAvailabilityRule(id="r3", provider_id="p3", group_id="group-2"))
+    assert {r.id for r in get_rules_by_group("group-1")} == {"r1", "r2"}
 
 
-# ── Practice timezone ─────────────────────────────────────────────────
+def test_get_blocks_by_group():
+    save_block(_block("b1", group_id="g1"))
+    save_block(_block("b2", group_id="g2"))
+    assert [b.id for b in get_blocks_by_group("g1")] == ["b1"]
 
 
-class TestPracticeTimezone:
-    def test_default_utc(self, patch_cache):
-        assert get_practice_timezone() == "UTC"
-
-    def test_set_and_get(self, patch_cache):
-        set_practice_timezone("US/Eastern")
-        assert get_practice_timezone() == "US/Eastern"
+def test_get_recurring_blocks_by_group():
+    save_recurring_block(RecurringBlock(id="rb1", provider_id="p1", group_id="g1"))
+    save_recurring_block(RecurringBlock(id="rb2", provider_id="p2", group_id="g1"))
+    save_recurring_block(RecurringBlock(id="rb3", provider_id="p2", group_id="g2"))
+    assert {b.id for b in get_recurring_blocks_by_group("g1")} == {"rb1", "rb2"}
 
 
-# ── Install sentinel ──────────────────────────────────────────────────
+def test_empty_group_id_matches_nothing():
+    # Ungrouped items store group_id "", and "" must not gather them all up.
+    save_rule(ProviderAvailabilityRule(id="r1", provider_id="p1"))
+    save_block(_block("b1"))
+    save_recurring_block(RecurringBlock(id="rb1", provider_id="p1"))
+    assert get_rules_by_group("") == []
+    assert get_blocks_by_group("") == []
+    assert get_recurring_blocks_by_group("") == []
 
 
-class TestInstallSentinel:
-    def test_first_install_true(self, patch_cache):
-        assert is_first_install() is True
-
-    def test_first_install_false_after_mark(self, patch_cache):
-        mark_installed()
-        assert is_first_install() is False
+# ── Settings ──────────────────────────────────────────────────────────
 
 
-# ── Daily sync date ───────────────────────────────────────────────────
+def test_practice_timezone_defaults_to_utc_then_saves():
+    assert get_practice_timezone() == "UTC"
+    set_practice_timezone("America/Chicago")
+    assert get_practice_timezone() == "America/Chicago"
 
 
-class TestSyncDate:
-    def test_get_empty(self, patch_cache):
-        assert get_last_sync_date() == ""
-
-    def test_set_and_get(self, patch_cache):
-        set_last_sync_date("2026-03-02")
-        assert get_last_sync_date() == "2026-03-02"
-
-
-# ── TTL refresh ───────────────────────────────────────────────────────
+def test_provider_timezones():
+    assert get_provider_timezone("p1") is None
+    assert get_all_provider_timezones() == {}
+    set_provider_timezone("p1", "America/New_York")
+    set_provider_timezone("p2", "America/Denver")
+    set_provider_timezone("p1", "America/Phoenix")
+    assert get_provider_timezone("p1") == "America/Phoenix"
+    assert get_all_provider_timezones() == {"p1": "America/Phoenix", "p2": "America/Denver"}
 
 
-class TestTTLRefresh:
-    def test_should_refresh_first_time(self, patch_cache):
-        assert should_refresh_ttls() is True
-
-    def test_should_not_refresh_just_done(self, patch_cache):
-        mark_ttl_refresh_done()
-        assert should_refresh_ttls() is False
-
-    def test_should_refresh_with_corrupt_value(self, patch_cache):
-        """Corrupt timestamp value should trigger a refresh."""
-        from provider_availability.engine.storage import LAST_TTL_REFRESH_KEY
-        patch_cache._store[LAST_TTL_REFRESH_KEY] = "not-a-number"
-        assert should_refresh_ttls() is True
-
-    def test_refresh_all_ttls_empty(self, patch_cache):
-        result = refresh_all_ttls()
-        assert result == 0
-
-    def test_refresh_all_ttls_with_rules(self, patch_cache, sample_rule):
-        save_rule(sample_rule)
-        result = refresh_all_ttls()
-        assert result == 1
-
-    def test_refresh_renews_the_seen_bookable_set(self, patch_cache):
-        """If this record lapsed, the next bookability change would be recorded
-        but never applied, so it is renewed with the other saved settings."""
-        from provider_availability.engine.storage import SCHEDULABLE_SEEN_KEY, set_seen_schedulable_ids
-
-        set_seen_schedulable_ids(["b", "a"])
-        patch_cache.set.reset_mock()
-
-        refresh_all_ttls()
-
-        assert call(SCHEDULABLE_SEEN_KEY, ["a", "b"], timeout_seconds=CACHE_TTL_SECONDS) in patch_cache.set.mock_calls
-
-    def test_refresh_renews_the_synced_version(self, patch_cache):
-        """If this lapsed, the next same-version redeploy would rebuild every event."""
-        from provider_availability.engine.storage import SYNCED_VERSION_KEY, set_synced_version
-
-        set_synced_version("0.23.20")
-        patch_cache.set.reset_mock()
-
-        refresh_all_ttls()
-
-        assert call(SYNCED_VERSION_KEY, "0.23.20", timeout_seconds=CACHE_TTL_SECONDS) in patch_cache.set.mock_calls
-
-    def test_refresh_cleans_stale_keys(self, patch_cache):
-        """If a cached rule has expired (returns None), it should be removed from the index."""
-        # Manually set up a stale index entry
-        patch_cache._store[INDEX_KEY] = ["pa:rules:p1:stale"]
-        # Don't set the actual key — it's "expired"
-
-        result = refresh_all_ttls()
-        assert result == 0
-        # Stale key should be removed from index
-        index = patch_cache._store.get(INDEX_KEY, [])
-        assert "pa:rules:p1:stale" not in index
-
-    def test_refresh_all_ttls_with_blocks(self, patch_cache, sample_block):
-        """Refresh should also refresh block TTLs."""
-        save_block(sample_block)
-        save_rule(ProviderAvailabilityRule(
-            id="r1", provider_id="p1",
-        ))
-        result = refresh_all_ttls()
-        assert result == 1  # 1 rule refreshed
-        # Block should still be retrievable
-        blocks = get_all_blocks()
-        assert len(blocks) == 1
-
-    def test_refresh_all_ttls_with_recurring_blocks(self, patch_cache, sample_recurring_block):
-        """Refresh should also refresh recurring block TTLs."""
-        save_recurring_block(sample_recurring_block)
-        result = refresh_all_ttls()
-        assert result == 0  # no rules
-        # Recurring block should still be retrievable
-        rbs = get_all_recurring_blocks()
-        assert len(rbs) == 1
-
-    def test_refresh_all_ttls_cleans_stale_blocks(self, patch_cache):
-        """Stale block keys should be cleaned from the block index."""
-        patch_cache._store[BLOCK_INDEX_KEY] = ["pa:blocks:p1:stale-block"]
-        result = refresh_all_ttls()
-        assert result == 0
-        index = patch_cache._store.get(BLOCK_INDEX_KEY, [])
-        assert "pa:blocks:p1:stale-block" not in index
-
-    def test_refresh_all_ttls_cleans_stale_recurring_blocks(self, patch_cache):
-        """Stale recurring block keys should be cleaned from the recurring block index."""
-        patch_cache._store[RECURRING_BLOCK_INDEX_KEY] = ["pa:recurring:p1:stale-rb"]
-        result = refresh_all_ttls()
-        assert result == 0
-        index = patch_cache._store.get(RECURRING_BLOCK_INDEX_KEY, [])
-        assert "pa:recurring:p1:stale-rb" not in index
-
-    def test_refresh_all_ttls_with_practice_timezone(self, patch_cache):
-        """Refresh should also refresh practice timezone TTL."""
-        set_practice_timezone("US/Eastern")
-        result = refresh_all_ttls()
-        assert result == 0
-        assert get_practice_timezone() == "US/Eastern"
-
-    def test_refresh_all_ttls_with_install_sentinel(self, patch_cache):
-        """Refresh should also refresh install sentinel TTL."""
-        mark_installed()
-        result = refresh_all_ttls()
-        assert result == 0
-        assert is_first_install() is False
-
-    def test_refresh_all_ttls_with_provider_timezones(self, patch_cache):
-        """Refresh should also refresh provider timezone TTLs."""
-        set_provider_timezone("p1", "US/Pacific")
-        set_provider_timezone("p2", "US/Eastern")
-        result = refresh_all_ttls()
-        assert result == 0
-        assert get_provider_timezone("p1") == "US/Pacific"
-        assert get_provider_timezone("p2") == "US/Eastern"
+def test_provider_timezones_ignore_other_settings():
+    set_practice_timezone("America/Chicago")
+    set_provider_timezone("p1", "America/Denver")
+    assert get_all_provider_timezones() == {"p1": "America/Denver"}
 
 
-# ── Provider Timezone ────────────────────────────────────────────────
+def test_clear_provider_timezone():
+    set_provider_timezone("p1", "America/New_York")
+    clear_provider_timezone("p1")
+    clear_provider_timezone("never-set")
+    assert get_provider_timezone("p1") is None
+    assert get_all_provider_timezones() == {}
 
 
-class TestProviderTimezone:
-    def test_get_provider_timezone_not_set(self, patch_cache):
-        result = get_provider_timezone("p1")
-        assert result is None
+def test_each_setting_is_its_own_row(custom_data):
+    # Writers of different settings must not overwrite each other.
+    set_practice_timezone("America/Chicago")
+    set_last_sync_date("2026-12-21")
+    set_seen_schedulable_ids(["b", "a"])
+    assert get_practice_timezone() == "America/Chicago"
+    assert get_last_sync_date() == "2026-12-21"
+    assert get_seen_schedulable_ids() == ["a", "b"]
+    assert len(custom_data["SettingRecord"].rows) == 3
 
-    def test_set_and_get_provider_timezone(self, patch_cache):
-        set_provider_timezone("p1", "US/Pacific")
-        result = get_provider_timezone("p1")
-        assert result == "US/Pacific"
 
-    def test_clear_provider_timezone(self, patch_cache):
-        set_provider_timezone("p1", "US/Pacific")
-        clear_provider_timezone("p1")
-        result = get_provider_timezone("p1")
-        assert result is None
+def test_sync_date():
+    assert get_last_sync_date() == ""
+    set_last_sync_date("2026-03-15")
+    assert get_last_sync_date() == "2026-03-15"
 
-    def test_get_all_provider_timezones_empty(self, patch_cache):
-        result = get_all_provider_timezones()
-        assert result == {}
 
-    def test_get_all_provider_timezones(self, patch_cache):
-        set_provider_timezone("p1", "US/Pacific")
-        set_provider_timezone("p2", "US/Eastern")
-        result = get_all_provider_timezones()
-        assert result == {"p1": "US/Pacific", "p2": "US/Eastern"}
+def test_seen_schedulable_ids_distinguishes_never_from_empty():
+    assert get_seen_schedulable_ids() is None
+    set_seen_schedulable_ids([])
+    assert get_seen_schedulable_ids() == []
 
-    def test_set_same_provider_twice_no_duplicate_index(self, patch_cache):
-        set_provider_timezone("p1", "US/Pacific")
-        set_provider_timezone("p1", "US/Eastern")
-        result = get_all_provider_timezones()
-        assert result == {"p1": "US/Eastern"}
 
-    def test_clear_nonexistent_provider(self, patch_cache):
-        """Clearing a provider that was never set should not error."""
-        clear_provider_timezone("nonexistent")
-        result = get_all_provider_timezones()
-        assert result == {}
+def test_expired_snoozes():
+    assert get_expired_snoozes() == {}
+    set_expired_snoozes({"p1": "2027-01-20"})
+    assert get_expired_snoozes() == {"p1": "2027-01-20"}
+
+
+def test_install_and_sync_markers():
+    assert is_first_install() is True
+    assert get_synced_version() == ""
+    mark_installed()
+    set_synced_version("events-3")
+    assert is_first_install() is False
+    assert get_synced_version() == "events-3"
+
+
+def test_migration_flag():
+    assert is_migration_complete() is False
+    mark_migration_complete()
+    assert is_migration_complete() is True
+
+
+# ── Saved views ───────────────────────────────────────────────────────
+
+
+def test_saved_views_are_per_staff():
+    set_my_view("s1", ["p1", "p2"])
+    set_my_view("s2", ["p3"])
+    set_my_view("s1", ["p2"])
+    assert get_my_view("s1") == ["p2"]
+    assert get_my_view("s2") == ["p3"]
+
+
+def test_clear_my_view_leaves_others():
+    set_my_view("s1", ["p1"])
+    set_my_view("s2", ["p3"])
+    clear_my_view("s1")
+    assert get_my_view("s1") == []
+    assert get_my_view("s2") == ["p3"]
+
+
+def test_blank_staff_id_never_saves(custom_data):
+    set_my_view("", ["p1"])
+    clear_my_view("")
+    assert get_my_view("") == []
+    assert custom_data["SavedViewRecord"].rows == []

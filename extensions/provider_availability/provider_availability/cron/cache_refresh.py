@@ -1,4 +1,4 @@
-"""CronTask to refresh cache TTLs, re-sync daily, and maintain lead-time blocks."""
+"""CronTask to re-sync daily, keep calendars in step with staff, and maintain lead-time blocks."""
 
 from __future__ import annotations
 
@@ -21,24 +21,22 @@ from provider_availability.engine.event_sync import (
     lead_time_rules,
     sync_provider_availability,
 )
+from provider_availability.engine.migration import migrate_cache_to_custom_data
 from provider_availability.engine.storage import (
     get_all_recurring_blocks,
     get_all_rules,
     get_last_sync_date,
     get_seen_schedulable_ids,
-    refresh_all_ttls,
     set_last_sync_date,
     set_seen_schedulable_ids,
-    should_refresh_ttls,
 )
-
-LAST_SYNC_KEY = "pa:last_sync_date"
 
 
 class CacheRefreshTask(CronTask):
-    """Refresh TTLs on all cached availability rules and admin blocks.
+    """Background upkeep for stored availability.
 
-    Also ensures Clinic calendars exist for all active providers,
+    Copies the plugin cache into custom data on the first run after an
+    upgrade, ensures Clinic calendars exist for all active providers,
     performs a daily re-sync of availability events, and refreshes
     lead-time blocks.
     """
@@ -46,11 +44,14 @@ class CacheRefreshTask(CronTask):
     SCHEDULE = "*/5 * * * *"
 
     def execute(self) -> list[Effect]:
-        if should_refresh_ttls():
-            refreshed = refresh_all_ttls()
-            log.info(f"Cache TTL refresh complete: {refreshed} keys refreshed")
-        else:
-            refreshed = 0
+        # Every step below reads stored rules and settings, so none of it runs
+        # until the cache has been copied into custom data. A failed copy is
+        # retried on the next tick.
+        try:
+            migrate_cache_to_custom_data()
+        except Exception:
+            log_job_failure("cache_migration")
+            return []
 
         # Detect day rollover BEFORE _daily_resync (which updates the sync date).
         day_changed = get_last_sync_date() != date.today().isoformat()

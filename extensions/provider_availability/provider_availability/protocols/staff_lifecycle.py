@@ -23,6 +23,7 @@ from provider_availability.engine.event_sync import (
     build_recurring_blocks_resync_effects,
     sync_provider_availability,
 )
+from provider_availability.engine.migration import migrate_cache_to_custom_data
 from provider_availability.engine.storage import (
     delete_rules_for_provider,
     get_all_blocks,
@@ -150,7 +151,17 @@ class OnPluginInstalled(BaseProtocol):
             cal_skipped,
         )
 
-        # Step 2: Decide whether a full event resync is warranted.
+        # Step 2: Copy the plugin cache into custom data (first install of a
+        # custom-data version only). The rest reads stored data, including the
+        # synced layout version, so it waits until the copy succeeds; the cron
+        # task retries it every tick.
+        try:
+            migrate_cache_to_custom_data()
+        except Exception:
+            log_job_failure("cache_migration")
+            return effects
+
+        # Step 3: Decide whether a full event resync is warranted.
         # A full resync rebuilds every plugin event across all calendars,
         # which is expensive at scale. It's only needed when the plugin is
         # first installed or when the way events are drawn changed
@@ -169,14 +180,14 @@ class OnPluginInstalled(BaseProtocol):
             )
             return effects
 
-        # Step 3: Read stored data for the full sync.
+        # Step 4: Read stored data for the full sync.
         rules = get_all_rules()
         blocks = get_all_blocks()
         recurring_blocks = get_all_recurring_blocks()
 
         if not (rules or blocks or recurring_blocks):
             log.warning(
-                "OnPluginInstalled: cache empty, preserving existing events"
+                "OnPluginInstalled: no stored rules or blocks, preserving existing events"
             )
             if first_install:
                 mark_installed()
@@ -195,7 +206,7 @@ class OnPluginInstalled(BaseProtocol):
             "first install" if first_install else f"event layout change to {current_version}",
         )
 
-        # Step 4: Per-entity reconciliation. We deliberately do NOT sweep every
+        # Step 5: Per-entity reconciliation. We deliberately do NOT sweep every
         # event off the Clinic/Admin calendars — that would delete events this
         # plugin didn't create (manual entries, other plugins, external sync).
         # Each builder below deletes only its OWN prior events (scoped by the

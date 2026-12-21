@@ -110,7 +110,6 @@ class TestRemoveExpired:
              patch(f"{MODULE}.delete_rule_by_id") as del_rule, \
              patch(f"{MODULE}.delete_block") as del_block, \
              patch(f"{MODULE}.delete_recurring_block") as del_rb, \
-             patch(f"{MODULE}.delete_event_ids") as del_ids, \
              patch(f"{MODULE}.save_rule") as save:
             removed = remove_expired(picked, ["p1"], TODAY)
 
@@ -119,7 +118,6 @@ class TestRemoveExpired:
         # b-edge is on the cutoff and b-p2 belongs to a provider outside the scope
         assert del_block.mock_calls == [call("p1", "b-old")]
         assert del_rb.mock_calls == [call("p1", "rb-old")]
-        assert del_ids.mock_calls == [call("r-old"), call("b-old"), call("rb-old")]
         assert save.mock_calls == [call(store.recent_rule)]
         assert [o.date for o in store.recent_rule.date_overrides] == [date(2026, 9, 10)]
 
