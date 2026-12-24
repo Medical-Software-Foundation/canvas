@@ -5,8 +5,9 @@ Computes available time slots by:
 2. Checking date-specific overrides before falling back to weekly schedule
 3. Subtracting existing appointments to find open windows
 4. Subtracting Canvas Schedule Events and plugin-managed admin blocks
-5. Applying buffer times around existing bookings
-6. Enforcing booking interval constraints (lead time, max advance, granularity)
+5. Subtracting native Google Calendar busy blocks (no buffers)
+6. Applying buffer times around existing bookings
+7. Enforcing booking interval constraints (lead time, max advance, granularity)
 """
 
 from __future__ import annotations
@@ -18,6 +19,11 @@ from canvas_sdk.v1.data import Event
 from canvas_sdk.v1.data.calendar import Calendar
 from django.db.models import Q
 
+try:  # Native Google Calendar sync models arrived in SDK 0.255.0.
+    from canvas_sdk.v1.data.google_calendar import GoogleCalendarBusyBlock
+except ImportError:  # pragma: no cover - exercised via monkeypatch in tests
+    GoogleCalendarBusyBlock = None
+
 from provider_availability.engine.models import (
     AvailableSlot,
     DAYS_OF_WEEK,
@@ -28,7 +34,12 @@ from provider_availability.engine.admin_calendar import own_calendars_q
 from provider_availability.engine.event_sync import AVAILABILITY_TITLE
 from provider_availability.engine.provider_resolver import get_provider_display
 from provider_availability.engine.storage import get_blocks_for_provider, get_recurring_blocks_for_provider
-from provider_availability.engine.tz_utils import provider_now, to_provider_naive
+from provider_availability.engine.tz_utils import (
+    localize_naive,
+    provider_now,
+    provider_tz,
+    to_provider_naive,
+)
 
 
 def calculate_available_slots(
@@ -107,6 +118,12 @@ def calculate_available_slots(
         rule.provider_id, effective_start, effective_end, provider_name
     )
     blocked_intervals.extend(schedule_event_blocks)
+
+    # Add native Google Calendar busy time. Not location-filtered (busy in
+    # Google means busy everywhere) and no visit buffers applied.
+    blocked_intervals.extend(
+        _get_google_busy_blocks(rule.provider_id, effective_start, effective_end)
+    )
 
     # Add plugin-managed admin blocks (normalize TZ to naive provider-TZ)
     if admin_blocks is None:
@@ -381,6 +398,54 @@ def _occurrences(event: Event, start: datetime, end: datetime) -> list[tuple[dat
                 found.append((occ, occ + length))
         period += step
     return found
+
+
+# Google busy blocks are at most one day long (multi-day Google events arrive
+# as one block per day), so a block that starts up to a day before the window
+# can still run into it. Two days leaves room for 25-hour DST days.
+GOOGLE_BUSY_LOOKBACK = timedelta(days=2)
+
+
+def _get_google_busy_blocks(
+    provider_id: str,
+    start: datetime,
+    end: datetime,
+) -> list[tuple[datetime, datetime]]:
+    """Fetch native Google Calendar busy time for a provider as blocked intervals.
+
+    ``start``/``end`` are naive provider-TZ datetimes (the engine's working
+    representation). Returned intervals use the same representation.
+
+    Busy blocks are matched at any location: a provider busy in Google is busy
+    everywhere. Released time (``active=False``) is ignored. Appointment
+    pre/post buffers are not applied; they exist for visits, and the Google
+    event already covers the exact time the provider is away. One query per
+    call. Returns nothing on instances whose SDK predates native Google
+    Calendar sync.
+    """
+    if GoogleCalendarBusyBlock is None:
+        return []
+    tz = provider_tz(provider_id)
+    range_start = localize_naive(start, tz)
+    range_end = localize_naive(end, tz)
+
+    rows = GoogleCalendarBusyBlock.objects.filter(
+        provider__id=provider_id,
+        active=True,
+        start_time__gte=range_start - GOOGLE_BUSY_LOOKBACK,
+        start_time__lt=range_end,
+    ).values_list("start_time", "duration_minutes")
+
+    blocked: list[tuple[datetime, datetime]] = []
+    for block_start, duration in rows:
+        if block_start is None or not duration:
+            continue
+        block_end = block_start + timedelta(minutes=duration)
+        naive_start = to_provider_naive(block_start, provider_id)
+        naive_end = to_provider_naive(block_end, provider_id)
+        if naive_start < end and naive_end > start:
+            blocked.append((naive_start, naive_end))
+    return blocked
 
 
 def _build_blocked_intervals(

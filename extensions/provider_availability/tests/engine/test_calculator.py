@@ -1,7 +1,9 @@
 """Tests for provider_availability.engine.calculator."""
 
 import datetime as dt
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 import pytest
 from unittest.mock import MagicMock, call, patch
 
@@ -16,8 +18,12 @@ from provider_availability.engine.models import (
 )
 from canvas_sdk.v1.data.appointment import AppointmentProgressStatus
 
+from provider_availability.engine.storage import set_practice_timezone
+
 from provider_availability.engine.calculator import (
+    GOOGLE_BUSY_LOOKBACK,
     _build_blocked_intervals,
+    _get_google_busy_blocks,
     _is_blocked,
     calculate_available_slots,
     get_available_slots_for_provider,
@@ -750,3 +756,166 @@ class TestRepeatingEventOccurrences:
         assert _occurrences(once, datetime(2026, 3, 9), datetime(2026, 3, 10)) == [
             (datetime(2026, 3, 9, 10), datetime(2026, 3, 9, 11))
         ]
+
+
+# ── Google Calendar busy blocks (PLUGIN-665) ──────────────────────────
+
+EASTERN = ZoneInfo("US/Eastern")
+
+
+@pytest.fixture
+def _eastern_practice():
+    """Busy-block times below are written in the provider's timezone, US/Eastern."""
+    set_practice_timezone("US/Eastern")
+
+
+@contextmanager
+def _calc_patches(busy_rows=None, appointments=None):
+    """Patch calculator data sources; yields the GoogleCalendarBusyBlock manager mock."""
+    with patch(f"{CALC_MODULE}.Appointment.objects") as mock_appt, \
+         patch(f"{CALC_MODULE}.get_provider_display", return_value={"name": ""}), \
+         patch(f"{CALC_MODULE}.Event.objects") as mock_evt, \
+         patch(f"{CALC_MODULE}.GoogleCalendarBusyBlock.objects") as mock_busy, \
+         patch(f"{CALC_MODULE}.get_blocks_for_provider", return_value=[]), \
+         patch(f"{CALC_MODULE}.get_recurring_blocks_for_provider", return_value=[]):
+        mock_appt.filter.return_value.exclude.return_value.values_list.return_value = appointments or []
+        mock_evt.filter.return_value.exclude.return_value = []
+        mock_busy.filter.return_value.values_list.return_value = busy_rows or []
+        yield mock_busy
+
+
+MONDAY = date(2026, 3, 9)
+NOW = datetime(2026, 3, 1, 0, 0)
+
+
+@pytest.mark.usefixtures("_eastern_practice")
+class TestGoogleBusyBlocks:
+    def test_busy_block_removes_overlapping_slot(self):
+        rule = _make_rule()
+        busy = [(datetime(2026, 3, 9, 10, 0, tzinfo=EASTERN), 60)]
+        with _calc_patches(busy_rows=busy):
+            slots = calculate_available_slots(rule, MONDAY, MONDAY, now=NOW)
+        assert [s.start.hour for s in slots] == [9, 11]
+
+    def test_partial_overlap_blocks_slot(self):
+        rule = _make_rule()
+        busy = [(datetime(2026, 3, 9, 10, 45, tzinfo=EASTERN), 30)]  # 10:45-11:15
+        with _calc_patches(busy_rows=busy):
+            slots = calculate_available_slots(rule, MONDAY, MONDAY, now=NOW)
+        assert [s.start.hour for s in slots] == [9]
+
+    def test_previous_day_block_running_into_window_blocks(self):
+        rule = _make_rule()
+        # Sunday 10:30 for 24h -> Monday 10:30; blocks the 9:00 and 10:00 slots.
+        busy = [(datetime(2026, 3, 8, 10, 30, tzinfo=EASTERN), 24 * 60)]
+        with _calc_patches(busy_rows=busy) as mock_busy:
+            slots = calculate_available_slots(rule, MONDAY, MONDAY, now=NOW)
+        assert [s.start.hour for s in slots] == [11]
+        kwargs = mock_busy.filter.call_args.kwargs
+        window_start = datetime(2026, 3, 9, 0, 0, tzinfo=EASTERN)
+        assert kwargs["start_time__gte"] == window_start - GOOGLE_BUSY_LOOKBACK
+        assert GOOGLE_BUSY_LOOKBACK == timedelta(days=2)
+
+    def test_touching_blocks_do_not_remove_neighbours(self):
+        rule = _make_rule()
+        # 10:00-11:00 busy: the 9:00 slot ends at 10:00 and the 11:00 slot starts at 11:00.
+        busy = [(datetime(2026, 3, 9, 10, 0, tzinfo=EASTERN), 60)]
+        with _calc_patches(busy_rows=busy):
+            slots = calculate_available_slots(rule, MONDAY, MONDAY, now=NOW)
+        assert [(s.start.hour, s.end.hour) for s in slots] == [(9, 10), (11, 12)]
+
+    def test_no_busy_blocks_leaves_results_unchanged(self):
+        rule = _make_rule()
+        with _calc_patches(busy_rows=[]):
+            slots = calculate_available_slots(rule, MONDAY, MONDAY, now=NOW)
+        assert [s.start.hour for s in slots] == [9, 10, 11]
+
+    def test_filter_kwargs_active_provider_any_location_single_query(self):
+        rule = _make_rule(provider_id="staff-key-1", location_ids=["loc-1"])
+        with _calc_patches() as mock_busy:
+            calculate_available_slots(rule, MONDAY, MONDAY, now=NOW)
+        assert mock_busy.filter.call_count == 1
+        kwargs = mock_busy.filter.call_args.kwargs
+        assert kwargs["active"] is True
+        assert kwargs["provider__id"] == "staff-key-1"
+        assert not any(k.startswith("location") for k in kwargs)
+        assert kwargs["start_time__lt"] == datetime(2026, 3, 9, 23, 59, 59, tzinfo=EASTERN)
+        mock_busy.filter.return_value.values_list.assert_called_once_with(
+            "start_time", "duration_minutes"
+        )
+
+    def test_google_blocks_get_no_buffer(self):
+        """Appointment buffers apply to visits only, not Google busy time."""
+        rule = _make_rule(buffer_minutes=BufferTime(pre=60, post=60))
+        busy = [(datetime(2026, 3, 9, 10, 0, tzinfo=EASTERN), 60)]
+        with _calc_patches(busy_rows=busy):
+            slots = calculate_available_slots(rule, MONDAY, MONDAY, now=NOW)
+        assert [s.start.hour for s in slots] == [9, 11]
+
+        # Contrast: an appointment at the same time with the same buffers blocks all three.
+        appt = [(datetime(2026, 3, 9, 10, 0, tzinfo=EASTERN), 60)]
+        with _calc_patches(appointments=appt):
+            slots = calculate_available_slots(rule, MONDAY, MONDAY, now=NOW)
+        assert slots == []
+
+    def test_one_query_per_rule_across_multi_day_range(self):
+        rule = _make_rule()
+        with _calc_patches() as mock_busy:
+            get_available_slots_for_provider(
+                [rule], date(2026, 3, 9), date(2026, 3, 22), now=NOW,
+            )
+        assert mock_busy.filter.call_count == 1
+
+
+@pytest.mark.usefixtures("_eastern_practice")
+class TestGetGoogleBusyBlocksHelper:
+    def test_returns_naive_provider_tz_intervals(self):
+        rows = [(datetime(2026, 3, 9, 15, 0, tzinfo=dt.UTC), 90)]  # 11:00 EDT
+        with patch(f"{CALC_MODULE}.GoogleCalendarBusyBlock.objects") as mock_busy:
+            mock_busy.filter.return_value.values_list.return_value = rows
+            result = _get_google_busy_blocks(
+                "p1", datetime(2026, 3, 9, 0, 0), datetime(2026, 3, 9, 23, 59, 59),
+            )
+        assert result == [(datetime(2026, 3, 9, 11, 0), datetime(2026, 3, 9, 12, 30))]
+
+    def test_drops_lookback_block_that_ends_before_window(self):
+        rows = [
+            (datetime(2026, 3, 8, 9, 0, tzinfo=EASTERN), 60),  # Sunday only
+            (datetime(2026, 3, 8, 23, 0, tzinfo=EASTERN), 120),  # into Monday
+        ]
+        with patch(f"{CALC_MODULE}.GoogleCalendarBusyBlock.objects") as mock_busy:
+            mock_busy.filter.return_value.values_list.return_value = rows
+            result = _get_google_busy_blocks(
+                "p1", datetime(2026, 3, 9, 0, 0), datetime(2026, 3, 9, 23, 59, 59),
+            )
+        assert result == [(datetime(2026, 3, 8, 23, 0), datetime(2026, 3, 9, 1, 0))]
+
+    def test_skips_rows_with_no_start_or_length(self):
+        rows = [
+            (None, 60),
+            (datetime(2026, 3, 9, 10, 0, tzinfo=EASTERN), 0),
+            (datetime(2026, 3, 9, 11, 0, tzinfo=EASTERN), None),
+            (datetime(2026, 3, 9, 12, 0, tzinfo=EASTERN), 30),
+        ]
+        with patch(f"{CALC_MODULE}.GoogleCalendarBusyBlock.objects") as mock_busy:
+            mock_busy.filter.return_value.values_list.return_value = rows
+            result = _get_google_busy_blocks(
+                "p1", datetime(2026, 3, 9, 0, 0), datetime(2026, 3, 9, 23, 59, 59),
+            )
+        assert result == [(datetime(2026, 3, 9, 12, 0), datetime(2026, 3, 9, 12, 30))]
+
+    def test_returns_nothing_when_sdk_lacks_google_model(self):
+        with patch(f"{CALC_MODULE}.GoogleCalendarBusyBlock", None):
+            result = _get_google_busy_blocks(
+                "p1", datetime(2026, 3, 9, 0, 0), datetime(2026, 3, 9, 23, 59, 59),
+            )
+        assert result == []
+
+    def test_query_is_valid_against_real_model(self):
+        """Run the real ORM query on the SDK test DB (empty table) to validate lookups."""
+        result = _get_google_busy_blocks(
+            "4150cd20de8a470aa570a852859ac87e",
+            datetime(2026, 3, 9, 0, 0),
+            datetime(2026, 3, 9, 23, 59, 59),
+        )
+        assert result == []

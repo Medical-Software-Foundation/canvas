@@ -289,8 +289,7 @@ class TestSameTimeOneOffBlocks:
     @patch(f"{MODULE}.build_block_event_effects", side_effect=lambda b: [f"draw-{b.id}"])
     @patch(f"{MODULE}.get_admin_calendars", return_value=[MagicMock(id="admin-cal-1")])
     @patch(f"{MODULE}.provider_tz", return_value=TZ)
-    @patch(f"{MODULE}.get_event_ids", return_value=[])
-    def test_deleting_one_redraws_the_same_title_twin_only(self, mock_ids, mock_tz, mock_cals, mock_draw):
+    def test_deleting_one_redraws_the_same_title_twin_only(self, mock_tz, mock_cals, mock_draw):
         from provider_availability.engine.event_sync import build_delete_block_effects
 
         lunch, twin = self._block("b1", "Lunch"), self._block("b2", "Lunch")
@@ -309,8 +308,7 @@ class TestSameTimeOneOffBlocks:
     @patch(f"{MODULE}.build_block_event_effects")
     @patch(f"{MODULE}.get_admin_calendars", return_value=[MagicMock(id="admin-cal-1")])
     @patch(f"{MODULE}.provider_tz", return_value=TZ)
-    @patch(f"{MODULE}.get_event_ids", return_value=[])
-    def test_time_match_is_scoped_to_the_block_title(self, mock_ids, mock_tz, mock_cals, mock_draw):
+    def test_time_match_is_scoped_to_the_block_title(self, mock_tz, mock_cals, mock_draw):
         """Buffer, Lead Time and other blocks at the same time are not in the match."""
         from provider_availability.engine.event_sync import build_delete_block_effects
 
@@ -326,8 +324,7 @@ class TestSameTimeOneOffBlocks:
     @patch(f"{MODULE}.build_block_event_effects", side_effect=lambda b: [f"draw-{b.id}"])
     @patch(f"{MODULE}.get_admin_calendars", return_value=[MagicMock(id="admin-cal-1")])
     @patch(f"{MODULE}.provider_tz", return_value=TZ)
-    @patch(f"{MODULE}.get_event_ids", return_value=[])
-    def test_title_fallback_redraws_a_same_day_block_it_removed(self, mock_ids, mock_tz, mock_cals, mock_draw):
+    def test_title_fallback_redraws_a_same_day_block_it_removed(self, mock_tz, mock_cals, mock_draw):
         """When the time match misses, the same-date title match can hit another block's event; that block is redrawn."""
         from provider_availability.engine.event_sync import build_delete_block_effects
 
@@ -345,8 +342,7 @@ class TestSameTimeOneOffBlocks:
     @patch(f"{MODULE}.build_block_event_effects")
     @patch(f"{MODULE}.get_admin_calendars", return_value=[MagicMock(id="admin-cal-1")])
     @patch(f"{MODULE}.provider_tz", return_value=TZ)
-    @patch(f"{MODULE}.get_event_ids", return_value=[])
-    def test_bulk_callers_skip_the_redraw(self, mock_ids, mock_tz, mock_cals, mock_draw):
+    def test_bulk_callers_skip_the_redraw(self, mock_tz, mock_cals, mock_draw):
         from provider_availability.engine.event_sync import build_delete_block_effects
 
         lunch, meeting = self._block("b1", "Lunch"), self._block("b2", "Meeting")

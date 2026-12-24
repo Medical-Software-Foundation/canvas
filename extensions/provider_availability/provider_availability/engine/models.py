@@ -186,10 +186,6 @@ class AdminBlock:
     group_id: Optional[str] = None
     all_day: bool = False
 
-    @property
-    def cache_key(self) -> str:
-        return f"pa:blocks:{self.provider_id}:{self.id}"
-
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -251,10 +247,6 @@ class RecurringBlock:
     recurrence_frequency: str = "weekly"  # "weekly" | "daily"
     recurrence_interval: int = 1
     time_windows: list[TimeWindow] = field(default_factory=list)
-
-    @property
-    def cache_key(self) -> str:
-        return f"pa:recurring_blocks:{self.provider_id}:{self.id}"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -334,10 +326,6 @@ class ProviderAvailabilityRule:
     recurrence_frequency: str = "weekly"  # "weekly" | "daily"
     recurrence_interval: int = 1
     time_windows: list[TimeWindow] = field(default_factory=list)
-
-    @property
-    def cache_key(self) -> str:
-        return f"pa:rules:{self.provider_id}:{self.id}"
 
     def to_dict(self) -> dict[str, Any]:
         return {

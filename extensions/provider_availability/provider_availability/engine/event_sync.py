@@ -38,7 +38,6 @@ from provider_availability.engine.models import (
 from provider_availability.engine.roles import get_schedulable_provider_ids
 from provider_availability.engine.storage import (
     get_blocks_for_provider,
-    get_event_ids,
     get_recurring_blocks_for_provider,
     get_rules_for_provider,
 )
@@ -642,8 +641,8 @@ def build_delete_block_effects(
 ) -> list[Effect]:
     """Delete admin block events from the provider's Administrative calendars.
 
-    If a specific block is given, first try stored event IDs, then fall back to
-    time-range matching (with TZ conversion). Also matches by title (reason).
+    If a specific block is given, match its events by time range (with TZ
+    conversion) and title (reason).
     Otherwise, delete all block-titled events.
 
     Events are matched by title and time, not by block, so a provider's other
@@ -657,15 +656,7 @@ def build_delete_block_effects(
     deleted_spans: set[tuple[datetime, datetime]] = set()
 
     if block:
-        # Try stored event IDs first
-        stored_ids = get_event_ids(block.id)
-        if stored_ids:
-            for eid in stored_ids:
-                effects.append(EventEffect(event_id=eid).delete())
-            log.info("build_delete_block_effects: block=%s, deleted %d events by stored IDs", block.id, len(effects))
-            return effects
-
-        # Fall back to time-range matching — convert block times to UTC for comparison
+        # Match by time range, converting the block's times to UTC for comparison
         tz = provider_tz(provider_id)
         block_start_utc = to_utc(block.start if block.start.tzinfo is not None else localize_naive(block.start, tz))
         block_end_utc = to_utc(block.end if block.end.tzinfo is not None else localize_naive(block.end, tz))

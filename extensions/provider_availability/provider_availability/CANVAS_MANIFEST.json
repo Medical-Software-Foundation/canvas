@@ -1,6 +1,6 @@
 {
-    "sdk_version": "0.107.0",
-    "plugin_version": "0.23.35",
+    "sdk_version": "0.269.0",
+    "plugin_version": "0.29.0",
     "name": "provider_availability",
     "description": "Provider availability engine with rule-based scheduling, real-time slot calculation, and admin configuration UI",
     "components": {
@@ -34,7 +34,7 @@
             },
             {
                 "class": "provider_availability.cron.cache_refresh:CacheRefreshTask",
-                "description": "Runs every 5 minutes: renews cached rules and blocks every 6 hours so they never expire, ensures each active provider has a Clinic calendar, re-syncs availability events once a day, and refreshes lead-time blocks",
+                "description": "Runs every 5 minutes: copies the plugin cache into custom data on its first run after an upgrade, ensures each active provider has a Clinic calendar, re-syncs availability events once a day, and refreshes lead-time blocks",
                 "data_access": {
                     "event": "",
                     "read": ["Calendar", "Event", "PracticeLocation", "Staff", "StaffRole"],
@@ -149,12 +149,18 @@
     },
     "variables": [
         {"name": "simpleapi-api-key", "sensitive": true},
-        {"name": "allowed-staff-keys", "sensitive": false}
+        {"name": "allowed-staff-keys", "sensitive": false},
+        {"name": "namespace_read_write_access_key", "sensitive": true}
     ],
     "secrets": [
         "simpleapi-api-key",
-        "allowed-staff-keys"
+        "allowed-staff-keys",
+        "namespace_read_write_access_key"
     ],
+    "custom_data": {
+        "namespace": "canvas__provider_availability",
+        "access": "read_write"
+    },
     "tags": {
         "category": ["scheduling", "administration"],
         "workflow_stage": ["pre-visit"]
