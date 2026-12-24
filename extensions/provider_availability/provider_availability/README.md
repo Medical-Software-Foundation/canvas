@@ -66,6 +66,7 @@ Until you save a list, every staff member with a Provider role type is schedulab
 - **CSV Bulk Import**: Upload a CSV to load availability rules, one-off blocks, and recurring blocks for one or many staff at once, with per-row validation, overlap detection, and a preview before commit (see [Bulk CSV import](#bulk-csv-import)).
 - **REST API**: Query available slots, list providers, and manage rules/blocks programmatically.
 - **Calculation Engine**: Computes bookable time slots from weekly schedules, booking constraints, buffer times, and existing appointment conflicts.
+- **Google Calendar busy time**: Busy time from native Google Calendar sync blocks slots at every location, with no appointment buffers added. Instances on an SDK older than 0.255.0 have no Google busy time to read.
 - **Calendar Sync**: Syncs rules and blocks to Canvas Calendar Events (Clinic = available, Administrative = blocked).
 - **Hold Types**: Recurring blocks with same-day or next-day hold release on a rolling 30-day window.
 - **Your availability first**: The Availability tab shows the signed-in provider's own row in a "Your availability" section, above "Other providers". The provider filter and **Save as my view** apply only to other providers. The filter starts with every provider checked; **Select All** checks or unchecks everyone, and past 3 picks the field shows a count ("All providers", "12 of 15 providers"). Saving with everyone checked saves "everyone", so providers added later appear too. In every multi-select field, typing searches the list and **Select all matches** picks just the names showing; the provider, location and visit type fields show a count instead of one chip per name once more than 3 are picked. Expired rules, blocks, holds and date overrides are hidden until **Show expired** is clicked. Once items have been over for 30 days, a banner counts them for the providers the viewer can edit. **Review** opens a list of those items to pick from; **Remove selected** and **Ask again in 30 days** act on the ticked items, and the banner's **Ask again in 30 days** hides everything it counts. Anything that ends later still brings the banner back. Removing drops items from the plugin's lists; the calendar events they created stay in Canvas. Only bookable providers' items are offered: a provider who is no longer bookable keeps their expired rules, blocks and holds in storage.
@@ -251,10 +252,19 @@ Everything the plugin stores lives in the `canvas__provider_availability` Postgr
 | `recurringblockmetadatarecord` | recurring block or hold | `block_id`, `provider_id`, `group_id`, `hold_type`, and the full block in `data` |
 | `settingrecord` | setting | `key` and a JSON `value`: practice timezone, `provider_timezone:<staff key>`, schedulable roles, expired-item snoozes, and the install and sync markers |
 | `savedviewrecord` | staff member | `staff_id` and the provider ids they saved as their default view |
+| `pluginconfigrecord` | (one row) | settings written by other copies of this plugin; read only by the one-time copy below |
 
-The rule and block tables use the same names and columns as other deployed copies of this plugin, so an instance can move between copies without moving its data.
+#### Moving from another copy of this plugin
 
-Versions up to 0.23 kept the same data in the plugin cache. The first install or cron run of a custom-data version copies whatever is still in the cache into these tables, then records `migration_complete` in `settingrecord` and never reads the cache again. Rows already in the tables win over cached copies. Until the copy succeeds, the install re-sync and the 5-minute job do nothing and log `PA_JOB_FAILED cache_migration all`, and the next run retries.
+Copies that keep their data in `canvas__provider_availability` use the same rule and block tables and keep their settings in one `pluginconfigrecord` row. Installing this version over one of them keeps its rules and blocks in place, and the one-time copy below carries over its practice and provider timezones, install marker and last sync date. Because those copies record no event layout version, the first install redraws every event once.
+
+The include-nonproviders copy (`provider_availability_include_nonproviders`) keeps its data in `canvas__provider_availability_include_nonproviders`. A plugin reads only the namespace its manifest declares, so this plugin cannot read that data. What that copy adds, booking staff in non-provider roles, is the [Schedulable roles](#schedulable-roles) setting here. To move an instance from it, install this plugin, set Schedulable roles to the roles the instance books, and recreate its rules, blocks and recurring blocks with the [Bulk CSV import](#bulk-csv-import) or the REST API.
+
+#### The one-time copy
+
+Versions up to 0.23 kept the same data in the plugin cache. The first install or cron run of a custom-data version copies the `pluginconfigrecord` settings and whatever is still in the cache into these tables, then records `migration_complete` in `settingrecord` and never reads either again. Rows already in the tables win over both sources, and `pluginconfigrecord` settings win over cached ones. When `pluginconfigrecord` records that its own copy already ran, the cache is skipped, since those copies stopped renewing it.
+
+A cached entry that cannot be read is logged by its cache key and skipped, and the rest are copied. Until the copy succeeds, the install re-sync and the 5-minute job do nothing and log `PA_JOB_FAILED cache_migration all`, the 5-minute job renews the cache's 14-day TTLs so nothing lapses meanwhile, and the next run retries.
 
 ## Calendar Integration
 

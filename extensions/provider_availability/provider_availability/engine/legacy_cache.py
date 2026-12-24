@@ -1,16 +1,18 @@
 """Read-only access to the plugin cache, used only by the one-time migration.
 
 Plugin versions up to 0.23 kept rules, blocks and settings in the plugin cache
-under ``pa:*`` keys. ``migration`` reads them through this module once, copies
-them into custom data, and the cache entries then lapse on their own. Nothing
-here writes to the cache or renews a TTL.
+under ``pa:*`` keys. ``migration`` reads them through this module once and
+copies them into custom data. Until that copy completes, the cron task calls
+``renew_ttls`` so the entries outlive a copy that keeps failing; afterwards
+nothing renews them and they lapse on their own.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from canvas_sdk.caching.plugins import get_cache
+from logger import log
 
 from provider_availability.engine.models import AdminBlock, ProviderAvailabilityRule, RecurringBlock
 
@@ -29,34 +31,59 @@ INSTALL_SENTINEL_KEY = "pa:installed"
 SYNCED_VERSION_KEY = "pa:synced_version"
 LAST_SYNC_KEY = "pa:last_sync_date"
 
+# The TTL plugin versions up to 0.23 wrote every entry with.
+CACHE_TTL_SECONDS = 14 * 24 * 60 * 60 - 3600
+
+_INDEX_KEYS = (RULE_INDEX_KEY, BLOCK_INDEX_KEY, RECURRING_BLOCK_INDEX_KEY)
+_SCALAR_KEYS = (
+    PRACTICE_TZ_KEY,
+    SCHEDULABLE_ROLES_KEY,
+    SCHEDULABLE_SEEN_KEY,
+    EXPIRED_SNOOZE_KEY,
+    INSTALL_SENTINEL_KEY,
+    SYNCED_VERSION_KEY,
+    LAST_SYNC_KEY,
+)
+
 
 def _get_cache() -> Any:
     return get_cache()
 
 
-def _values_for_index(index_key: str) -> list[dict]:
-    """Return the cached dicts an index key lists, skipping entries that expired."""
+def _parse_index(index_key: str, parse: Callable[[dict], Any]) -> list[Any]:
+    """Parse the cached dicts an index key lists, skipping expired and unreadable entries.
+
+    Each entry parses on its own, so one malformed entry is logged by its cache
+    key and skipped rather than stopping the copy of everything else.
+    """
     cache = _get_cache()
     keys = cache.get(index_key)
     if not keys:
         return []
-    data_map = cache.get_many(list(keys))
-    return [data for data in data_map.values() if data is not None]
+    parsed: list[Any] = []
+    for key, data in cache.get_many(list(keys)).items():
+        if data is None:
+            continue
+        try:
+            parsed.append(parse(data))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            log.warning("provider_availability: skipping unreadable cache entry %s", key)
+    return parsed
 
 
 def all_rules() -> list[ProviderAvailabilityRule]:
-    """Every rule still present in the cache."""
-    return [ProviderAvailabilityRule.from_dict(d) for d in _values_for_index(RULE_INDEX_KEY)]
+    """Every readable rule still present in the cache."""
+    return _parse_index(RULE_INDEX_KEY, ProviderAvailabilityRule.from_dict)
 
 
 def all_blocks() -> list[AdminBlock]:
-    """Every admin block still present in the cache."""
-    return [AdminBlock.from_dict(d) for d in _values_for_index(BLOCK_INDEX_KEY)]
+    """Every readable admin block still present in the cache."""
+    return _parse_index(BLOCK_INDEX_KEY, AdminBlock.from_dict)
 
 
 def all_recurring_blocks() -> list[RecurringBlock]:
-    """Every recurring block still present in the cache."""
-    return [RecurringBlock.from_dict(d) for d in _values_for_index(RECURRING_BLOCK_INDEX_KEY)]
+    """Every readable recurring block still present in the cache."""
+    return _parse_index(RECURRING_BLOCK_INDEX_KEY, RecurringBlock.from_dict)
 
 
 def provider_timezones() -> dict[str, str]:
@@ -118,3 +145,27 @@ def settings_snapshot() -> dict[str, Any]:
         snapshot["last_sync_date"] = str(last_sync)
 
     return snapshot
+
+
+def renew_ttls() -> int:
+    """Rewrite every ``pa:*`` entry still in the cache with a fresh TTL.
+
+    Returns the number of entries renewed.
+    """
+    cache = _get_cache()
+    keys: list[str] = list(_SCALAR_KEYS)
+    for index_key in _INDEX_KEYS:
+        keys.append(index_key)
+        keys.extend(cache.get(index_key) or [])
+    keys.append(PROVIDER_TZ_INDEX_KEY)
+    keys.extend(f"{PROVIDER_TZ_PREFIX}{pid}" for pid in cache.get(PROVIDER_TZ_INDEX_KEY) or [])
+    keys.append(MY_VIEW_INDEX_KEY)
+    keys.extend(f"{MY_VIEW_PREFIX}{sid}" for sid in cache.get(MY_VIEW_INDEX_KEY) or [])
+
+    renewed = 0
+    for key in keys:
+        value = cache.get(key)
+        if value is not None:
+            cache.set(key, value, timeout_seconds=CACHE_TTL_SECONDS)
+            renewed = renewed + 1
+    return renewed

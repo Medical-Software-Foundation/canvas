@@ -1,6 +1,6 @@
 {
-    "sdk_version": "0.226.1",
-    "plugin_version": "0.24.0",
+    "sdk_version": "0.269.0",
+    "plugin_version": "0.29.0",
     "name": "provider_availability",
     "description": "Provider availability engine with rule-based scheduling, real-time slot calculation, and admin configuration UI",
     "components": {

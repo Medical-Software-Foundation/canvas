@@ -13,6 +13,7 @@ from provider_availability.cron.cache_refresh import (
     _refresh_hold_blocks,
     _refresh_lead_time_blocks,
 )
+from provider_availability.engine.legacy_cache import CACHE_TTL_SECONDS as LEGACY_CACHE_TTL_SECONDS
 from provider_availability.engine.models import (
     BookingInterval,
     ProviderAvailabilityRule,
@@ -70,6 +71,35 @@ class TestCacheRefreshTaskExecute:
         for skipped in (mock_sync_date, mock_cal, mock_resync, mock_lead, mock_hold):
             assert skipped.mock_calls == []
         assert "PA_JOB_FAILED cache_migration all" in caplog.text
+
+    def test_a_failed_cache_copy_renews_the_cache_ttls(self, legacy_cache):
+        legacy_cache._store.update(
+            {
+                "pa:rules:index": ["pa:rules:p1:r1"],
+                "pa:rules:p1:r1": {"id": "r1"},
+                "pa:practice_timezone": "America/Chicago",
+            }
+        )
+        handler = CacheRefreshTask(MagicMock())
+
+        with patch(f"{CR_MODULE}.migrate_cache_to_custom_data", side_effect=RuntimeError("db down")):
+            assert handler.execute() == []
+
+        renewed = {c.args[0]: c.kwargs["timeout_seconds"] for c in legacy_cache.set.mock_calls}
+        assert set(renewed) == {"pa:rules:index", "pa:rules:p1:r1", "pa:practice_timezone"}
+        assert set(renewed.values()) == {LEGACY_CACHE_TTL_SECONDS}
+
+    def test_a_completed_copy_leaves_the_cache_ttls_alone(self, legacy_cache):
+        legacy_cache._store.update({"pa:practice_timezone": "America/Chicago"})
+        handler = CacheRefreshTask(MagicMock())
+        with patch(f"{CR_MODULE}._ensure_provider_calendars", return_value=[]), \
+             patch(f"{CR_MODULE}._daily_resync", return_value=[]), \
+             patch(f"{CR_MODULE}._refresh_lead_time_blocks", return_value=[]), \
+             patch(f"{CR_MODULE}._refresh_hold_blocks", return_value=[]):
+            handler.execute()
+            legacy_cache.set.reset_mock()
+            handler.execute()
+        legacy_cache.set.assert_not_called()
 
     def test_runs_against_custom_data_with_nothing_patched_but_the_steps(self):
         # The autouse fakes give an empty cache and empty tables: the copy

@@ -21,6 +21,7 @@ from provider_availability.engine.event_sync import (
     lead_time_rules,
     sync_provider_availability,
 )
+from provider_availability.engine.legacy_cache import renew_ttls as renew_legacy_cache_ttls
 from provider_availability.engine.migration import migrate_cache_to_custom_data
 from provider_availability.engine.storage import (
     get_all_recurring_blocks,
@@ -46,11 +47,13 @@ class CacheRefreshTask(CronTask):
     def execute(self) -> list[Effect]:
         # Every step below reads stored rules and settings, so none of it runs
         # until the cache has been copied into custom data. A failed copy is
-        # retried on the next tick.
+        # retried on the next tick, and the cache entries are renewed so they
+        # are still there when it succeeds.
         try:
             migrate_cache_to_custom_data()
         except Exception:
             log_job_failure("cache_migration")
+            _renew_legacy_cache()
             return []
 
         # Detect day rollover BEFORE _daily_resync (which updates the sync date).
@@ -87,6 +90,15 @@ class CacheRefreshTask(CronTask):
             effects.extend(_refresh_hold_blocks())
 
         return effects
+
+
+def _renew_legacy_cache() -> None:
+    """Renew the plugin cache's TTLs while the copy into custom data keeps failing."""
+    try:
+        renewed = renew_legacy_cache_ttls()
+        log.info("cache_migration: renewed %d cache entries until the copy succeeds", renewed)
+    except Exception:
+        log_job_failure("legacy_cache_renewal")
 
 
 def _daily_resync() -> list[Effect]:

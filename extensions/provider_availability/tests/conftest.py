@@ -153,9 +153,10 @@ class _FakeManager:
         return self.all().first()
 
     def create(self, **fields):
-        key = fields[self.unique_field]
-        if any(getattr(r, self.unique_field) == key for r in self.rows):
-            raise ValueError(f"duplicate {self.unique_field}={key!r}")
+        if self.unique_field is not None:
+            key = fields[self.unique_field]
+            if any(getattr(r, self.unique_field) == key for r in self.rows):
+                raise ValueError(f"duplicate {self.unique_field}={key!r}")
         row = _FakeRow(**{**self.defaults, **fields})
         self.rows.append(row)
         return row
@@ -174,6 +175,7 @@ def custom_data():
     """Give every CustomModel an in-memory manager. Yields managers by model name."""
     from provider_availability.models import (
         BlockMetadataRecord,
+        PluginConfigRecord,
         RecurringBlockMetadataRecord,
         RuleRecord,
         SavedViewRecord,
@@ -186,6 +188,7 @@ def custom_data():
         RecurringBlockMetadataRecord: _FakeManager("block_id", {"group_id": "", "hold_type": "none", "data": {}}),
         SettingRecord: _FakeManager("key", {"value": None}),
         SavedViewRecord: _FakeManager("staff_id", {"provider_ids": []}),
+        PluginConfigRecord: _FakeManager(None, {"data": {}}),
     }
     with ExitStack() as stack:
         for model, manager in managers.items():

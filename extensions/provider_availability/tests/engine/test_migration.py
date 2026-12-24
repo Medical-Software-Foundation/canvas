@@ -23,6 +23,8 @@ from provider_availability.engine.storage import (
     get_synced_version,
     is_first_install,
     is_migration_complete,
+    save_block,
+    save_recurring_block,
     save_rule,
     set_practice_timezone,
 )
@@ -157,3 +159,94 @@ def test_an_empty_cache_still_completes(legacy_cache):
     }
     assert is_migration_complete() is True
     assert is_first_install() is True
+
+
+def test_stored_block_edits_win_over_cached_copies(legacy_cache, custom_data):
+    _, block, hold = _seed_cache_like_0_23(legacy_cache._store)
+    edited_block = AdminBlock.from_dict({**block.to_dict(), "reason": "edited"})
+    edited_hold = RecurringBlock.from_dict({**hold.to_dict(), "hold_type": "next_day"})
+    save_block(edited_block)
+    save_recurring_block(edited_hold)
+
+    counts = migrate_cache_to_custom_data()
+
+    assert counts["blocks"] == 0
+    assert counts["recurring_blocks"] == 0
+    assert [b.reason for b in get_all_blocks()] == ["edited"]
+    assert [b.hold_type for b in get_all_recurring_blocks()] == ["next_day"]
+
+
+def test_skips_an_unreadable_cache_entry_and_copies_the_rest(legacy_cache, caplog):
+    rule, block, hold = _seed_cache_like_0_23(legacy_cache._store)
+    broken = rule.to_dict()
+    del broken["provider_id"]
+    legacy_cache._store["pa:rules:index"] = ["pa:rules:p1:broken", "pa:rules:p1:r1"]
+    legacy_cache._store["pa:rules:p1:broken"] = broken
+
+    counts = migrate_cache_to_custom_data()
+
+    assert counts["rules"] == 1
+    assert [r.id for r in get_all_rules()] == ["r1"]
+    assert [b.id for b in get_all_blocks()] == [block.id]
+    assert [b.id for b in get_all_recurring_blocks()] == [hold.id]
+    assert is_migration_complete() is True
+    assert "pa:rules:p1:broken" in caplog.text
+
+
+def _seed_shared_config(custom_data, **data):
+    """Write the single settings row other copies of this plugin keep in this namespace."""
+    custom_data["PluginConfigRecord"].create(data=data)
+
+
+def test_copies_settings_from_the_shared_config_row(custom_data):
+    _seed_shared_config(
+        custom_data,
+        practice_timezone="America/Chicago",
+        provider_timezones={"p1": "America/Denver", "p2": "America/Phoenix"},
+        installed=True,
+        last_sync_date="2026-12-20",
+    )
+
+    migrate_cache_to_custom_data()
+
+    assert get_practice_timezone() == "America/Chicago"
+    assert get_all_provider_timezones() == {"p1": "America/Denver", "p2": "America/Phoenix"}
+    assert is_first_install() is False
+    assert get_last_sync_date() == "2026-12-20"
+    assert is_migration_complete() is True
+
+
+def test_shared_config_row_wins_over_the_cache(legacy_cache, custom_data):
+    _seed_cache_like_0_23(legacy_cache._store)
+    _seed_shared_config(custom_data, practice_timezone="America/New_York", provider_timezones={"p1": "UTC"})
+
+    migrate_cache_to_custom_data()
+
+    assert get_practice_timezone() == "America/New_York"
+    assert get_all_provider_timezones() == {"p1": "UTC"}
+
+
+def test_skips_the_cache_when_the_shared_config_row_finished_its_own_copy(legacy_cache, custom_data):
+    # Those copies stopped renewing the cache after their copy, so it can hold
+    # rules deleted since.
+    _seed_cache_like_0_23(legacy_cache._store)
+    _seed_shared_config(custom_data, practice_timezone="America/Chicago", installed=True, migration_complete=True)
+
+    counts = migrate_cache_to_custom_data()
+
+    legacy_cache.get.assert_not_called()
+    assert counts["rules"] == 0
+    assert get_all_rules() == []
+    assert get_practice_timezone() == "America/Chicago"
+    assert is_first_install() is False
+    assert is_migration_complete() is True
+
+
+def test_ignores_a_shared_config_row_that_is_not_an_object(custom_data):
+    _seed_shared_config(custom_data)
+    custom_data["PluginConfigRecord"].rows[0].data = ["not", "an", "object"]
+
+    migrate_cache_to_custom_data()
+
+    assert get_practice_timezone() == "UTC"
+    assert is_migration_complete() is True
