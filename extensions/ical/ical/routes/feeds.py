@@ -60,6 +60,8 @@ class Information(StaffSessionAuthMixin, SimpleAPI):
 
 
 class Calendars(SimpleAPI):
+    PUBLIC_ACCESS = True
+
     def authenticate(self, credentials: Credentials) -> bool:
         # Authentication is handled in `get_validated_calendar_identifier`,
         # where we assert a provided hash matches one we calculate ourselves
