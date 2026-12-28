@@ -1,6 +1,7 @@
 """Shared fixtures for provider-availability tests."""
 
 import datetime as dt
+from contextlib import ExitStack
 from pathlib import Path
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import MagicMock, patch
@@ -71,6 +72,130 @@ LOCATION_ID = "location-uuid-456"
 VISIT_TYPE_ID = "visit-type-uuid-789"
 
 
+# ── In-memory custom data ─────────────────────────────────────────────
+#
+# The CustomModels have no tables in the test database, so every test gets an
+# in-memory manager on each model's ``objects``. It answers the queryset calls
+# the plugin makes (exact, ``__in`` and ``__startswith`` filters, upserts,
+# deletes, ``values_list``) and enforces each table's unique column.
+
+
+class _FakeRow:
+    def __init__(self, **fields):
+        for key, value in fields.items():
+            setattr(self, key, value)
+
+    def save(self):
+        pass
+
+
+def _matches(row, lookups):
+    for lookup, expected in lookups.items():
+        field, _, op = lookup.partition("__")
+        value = getattr(row, field, None)
+        if op == "in":
+            if value not in expected:
+                return False
+        elif op == "startswith":
+            if not str(value).startswith(expected):
+                return False
+        elif op:
+            raise NotImplementedError(f"fake custom data has no '{op}' lookup")
+        elif value != expected:
+            return False
+    return True
+
+
+class _FakeQuerySet:
+    def __init__(self, manager, rows):
+        self._manager = manager
+        self._rows = rows
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def __len__(self):
+        return len(self._rows)
+
+    def filter(self, **lookups):
+        return _FakeQuerySet(self._manager, [r for r in self._rows if _matches(r, lookups)])
+
+    def first(self):
+        return self._rows[0] if self._rows else None
+
+    def count(self):
+        return len(self._rows)
+
+    def values_list(self, *fields, flat=False):
+        if flat:
+            return [getattr(r, fields[0]) for r in self._rows]
+        return [tuple(getattr(r, f) for f in fields) for r in self._rows]
+
+    def delete(self):
+        for row in self._rows:
+            self._manager.rows.remove(row)
+        return len(self._rows), {}
+
+
+class _FakeManager:
+    def __init__(self, unique_field, defaults):
+        self.unique_field = unique_field
+        self.defaults = defaults
+        self.rows = []
+
+    def all(self):
+        return _FakeQuerySet(self, list(self.rows))
+
+    def filter(self, **lookups):
+        return self.all().filter(**lookups)
+
+    def first(self):
+        return self.all().first()
+
+    def create(self, **fields):
+        if self.unique_field is not None:
+            key = fields[self.unique_field]
+            if any(getattr(r, self.unique_field) == key for r in self.rows):
+                raise ValueError(f"duplicate {self.unique_field}={key!r}")
+        row = _FakeRow(**{**self.defaults, **fields})
+        self.rows.append(row)
+        return row
+
+    def update_or_create(self, defaults=None, **lookups):
+        row = self.filter(**lookups).first()
+        if row is None:
+            return self.create(**lookups, **(defaults or {})), True
+        for key, value in (defaults or {}).items():
+            setattr(row, key, value)
+        return row, False
+
+
+@pytest.fixture(autouse=True)
+def custom_data():
+    """Give every CustomModel an in-memory manager. Yields managers by model name."""
+    from provider_availability.models import (
+        BlockMetadataRecord,
+        PluginConfigRecord,
+        RecurringBlockMetadataRecord,
+        RuleRecord,
+        SavedViewRecord,
+        SettingRecord,
+    )
+
+    managers = {
+        RuleRecord: _FakeManager("rule_id", {"group_id": "", "data": {}}),
+        BlockMetadataRecord: _FakeManager("block_id", {"group_id": "", "data": {}}),
+        RecurringBlockMetadataRecord: _FakeManager("block_id", {"group_id": "", "hold_type": "none", "data": {}}),
+        SettingRecord: _FakeManager("key", {"value": None}),
+        SavedViewRecord: _FakeManager("staff_id", {"provider_ids": []}),
+        PluginConfigRecord: _FakeManager(None, {"data": {}}),
+    }
+    with ExitStack() as stack:
+        for model, manager in managers.items():
+            stack.enter_context(patch.object(model, "objects", manager))
+        yield {model.__name__: manager for model, manager in managers.items()}
+
+
 @pytest.fixture
 def mock_cache():
     """A mock plugin cache that behaves like a dict."""
@@ -89,10 +214,10 @@ def mock_cache():
     return cache
 
 
-@pytest.fixture
-def patch_cache(mock_cache):
-    """Patch storage._get_cache to return mock_cache."""
-    with patch("provider_availability.engine.storage._get_cache", return_value=mock_cache):
+@pytest.fixture(autouse=True)
+def legacy_cache(mock_cache):
+    """Point the migration's read-only cache reader at mock_cache (empty unless a test seeds it)."""
+    with patch("provider_availability.engine.legacy_cache._get_cache", return_value=mock_cache):
         yield mock_cache
 
 

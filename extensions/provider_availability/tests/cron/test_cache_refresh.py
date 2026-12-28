@@ -13,6 +13,7 @@ from provider_availability.cron.cache_refresh import (
     _refresh_hold_blocks,
     _refresh_lead_time_blocks,
 )
+from provider_availability.engine.legacy_cache import CACHE_TTL_SECONDS as LEGACY_CACHE_TTL_SECONDS
 from provider_availability.engine.models import (
     BookingInterval,
     ProviderAvailabilityRule,
@@ -24,7 +25,7 @@ CR_MODULE = "provider_availability.cron.cache_refresh"
 
 
 class TestCacheRefreshTaskExecute:
-    """Test that execute() orchestrates TTL refresh and delegates to helpers."""
+    """Test that execute() copies the cache first and delegates to helpers."""
 
     @pytest.fixture(autouse=True)
     def _no_schedulable_change(self):
@@ -32,21 +33,21 @@ class TestCacheRefreshTaskExecute:
              patch(f"{CR_MODULE}._reconcile_if_schedulable_changed", return_value=[]):
             yield
 
-    def test_execute_calls_refresh_when_due(self):
+    def test_execute_copies_the_cache_first_then_runs_every_step(self):
         handler = CacheRefreshTask(MagicMock())
+        order = []
 
-        with patch(f"{CR_MODULE}.should_refresh_ttls", return_value=True) as mock_should, \
-             patch(f"{CR_MODULE}.refresh_all_ttls", return_value=5) as mock_refresh, \
+        with patch(f"{CR_MODULE}.migrate_cache_to_custom_data", side_effect=lambda: order.append("migrate")) as mock_migrate, \
              patch(f"{CR_MODULE}.get_last_sync_date", return_value=date.today().isoformat()), \
-             patch(f"{CR_MODULE}._ensure_provider_calendars", return_value=[]) as mock_cal, \
+             patch(f"{CR_MODULE}._ensure_provider_calendars", side_effect=lambda s: order.append("cal") or []) as mock_cal, \
              patch(f"{CR_MODULE}._daily_resync", return_value=[]) as mock_resync, \
              patch(f"{CR_MODULE}._refresh_lead_time_blocks", return_value=[]) as mock_lead, \
              patch(f"{CR_MODULE}._refresh_hold_blocks", return_value=[]) as mock_hold:
 
             result = handler.execute()
 
-            assert mock_should.mock_calls == [call()]
-            assert mock_refresh.mock_calls == [call()]
+            assert mock_migrate.mock_calls == [call()]
+            assert order == ["migrate", "cal"]
             assert mock_cal.mock_calls == [call([])]
             assert mock_resync.mock_calls == [call()]
             assert mock_lead.mock_calls == [call(set())]  # the bookable set (empty here)
@@ -54,22 +55,62 @@ class TestCacheRefreshTaskExecute:
             assert mock_hold.mock_calls == []
             assert result == []
 
-    def test_execute_skips_refresh_when_not_due(self):
+    def test_a_failed_cache_copy_skips_every_step_and_logs_it(self, caplog):
         handler = CacheRefreshTask(MagicMock())
 
-        with patch(f"{CR_MODULE}.should_refresh_ttls", return_value=False) as mock_should, \
-             patch(f"{CR_MODULE}.refresh_all_ttls") as mock_refresh, \
-             patch(f"{CR_MODULE}.get_last_sync_date", return_value=date.today().isoformat()), \
-             patch(f"{CR_MODULE}._ensure_provider_calendars", return_value=[]) as mock_cal, \
-             patch(f"{CR_MODULE}._daily_resync", return_value=[]) as mock_resync, \
-             patch(f"{CR_MODULE}._refresh_lead_time_blocks", return_value=[]) as mock_lead, \
-             patch(f"{CR_MODULE}._refresh_hold_blocks", return_value=[]):
+        with patch(f"{CR_MODULE}.migrate_cache_to_custom_data", side_effect=RuntimeError("namespace missing")), \
+             patch(f"{CR_MODULE}.get_last_sync_date") as mock_sync_date, \
+             patch(f"{CR_MODULE}._ensure_provider_calendars") as mock_cal, \
+             patch(f"{CR_MODULE}._daily_resync") as mock_resync, \
+             patch(f"{CR_MODULE}._refresh_lead_time_blocks") as mock_lead, \
+             patch(f"{CR_MODULE}._refresh_hold_blocks") as mock_hold:
 
             result = handler.execute()
 
-            assert mock_should.mock_calls == [call()]
-            assert mock_refresh.mock_calls == []
-            assert result == []
+        assert result == []
+        for skipped in (mock_sync_date, mock_cal, mock_resync, mock_lead, mock_hold):
+            assert skipped.mock_calls == []
+        assert "PA_JOB_FAILED cache_migration all" in caplog.text
+
+    def test_a_failed_cache_copy_renews_the_cache_ttls(self, legacy_cache):
+        legacy_cache._store.update(
+            {
+                "pa:rules:index": ["pa:rules:p1:r1"],
+                "pa:rules:p1:r1": {"id": "r1"},
+                "pa:practice_timezone": "America/Chicago",
+            }
+        )
+        handler = CacheRefreshTask(MagicMock())
+
+        with patch(f"{CR_MODULE}.migrate_cache_to_custom_data", side_effect=RuntimeError("db down")):
+            assert handler.execute() == []
+
+        renewed = {c.args[0]: c.kwargs["timeout_seconds"] for c in legacy_cache.set.mock_calls}
+        assert set(renewed) == {"pa:rules:index", "pa:rules:p1:r1", "pa:practice_timezone"}
+        assert set(renewed.values()) == {LEGACY_CACHE_TTL_SECONDS}
+
+    def test_a_completed_copy_leaves_the_cache_ttls_alone(self, legacy_cache):
+        legacy_cache._store.update({"pa:practice_timezone": "America/Chicago"})
+        handler = CacheRefreshTask(MagicMock())
+        with patch(f"{CR_MODULE}._ensure_provider_calendars", return_value=[]), \
+             patch(f"{CR_MODULE}._daily_resync", return_value=[]), \
+             patch(f"{CR_MODULE}._refresh_lead_time_blocks", return_value=[]), \
+             patch(f"{CR_MODULE}._refresh_hold_blocks", return_value=[]):
+            handler.execute()
+            legacy_cache.set.reset_mock()
+            handler.execute()
+        legacy_cache.set.assert_not_called()
+
+    def test_runs_against_custom_data_with_nothing_patched_but_the_steps(self):
+        # The autouse fakes give an empty cache and empty tables: the copy
+        # completes and the steps run.
+        handler = CacheRefreshTask(MagicMock())
+        with patch(f"{CR_MODULE}._ensure_provider_calendars", return_value=[]), \
+             patch(f"{CR_MODULE}._daily_resync", return_value=[]) as mock_resync, \
+             patch(f"{CR_MODULE}._refresh_lead_time_blocks", return_value=[]), \
+             patch(f"{CR_MODULE}._refresh_hold_blocks", return_value=[]):
+            assert handler.execute() == []
+        assert mock_resync.mock_calls == [call()]
 
     def test_execute_refreshes_holds_only_on_day_change(self):
         """Hold refresh runs when the day rolled over, and is skipped otherwise."""
@@ -77,14 +118,13 @@ class TestCacheRefreshTaskExecute:
         hold_effect = MagicMock()
 
         common = {
-            "should_refresh_ttls": patch(f"{CR_MODULE}.should_refresh_ttls", return_value=False),
             "cal": patch(f"{CR_MODULE}._ensure_provider_calendars", return_value=[]),
             "resync": patch(f"{CR_MODULE}._daily_resync", return_value=[]),
             "lead": patch(f"{CR_MODULE}._refresh_lead_time_blocks", return_value=[]),
         }
 
         # Day changed (last sync was yesterday) → hold refresh runs
-        with common["should_refresh_ttls"], common["cal"], common["resync"], common["lead"], \
+        with common["cal"], common["resync"], common["lead"], \
              patch(f"{CR_MODULE}.get_last_sync_date", return_value="2000-01-01"), \
              patch(f"{CR_MODULE}._refresh_hold_blocks", return_value=[hold_effect]) as mock_hold:
             result = handler.execute()
@@ -92,8 +132,7 @@ class TestCacheRefreshTaskExecute:
             assert result == [hold_effect]
 
         # Same day → hold refresh skipped
-        with patch(f"{CR_MODULE}.should_refresh_ttls", return_value=False), \
-             patch(f"{CR_MODULE}._ensure_provider_calendars", return_value=[]), \
+        with patch(f"{CR_MODULE}._ensure_provider_calendars", return_value=[]), \
              patch(f"{CR_MODULE}._daily_resync", return_value=[]), \
              patch(f"{CR_MODULE}._refresh_lead_time_blocks", return_value=[]), \
              patch(f"{CR_MODULE}.get_last_sync_date", return_value=date.today().isoformat()), \
@@ -109,8 +148,7 @@ class TestCacheRefreshTaskExecute:
         resync_effect = MagicMock()
         lead_effect = MagicMock()
 
-        with patch(f"{CR_MODULE}.should_refresh_ttls", return_value=False), \
-             patch(f"{CR_MODULE}.get_last_sync_date", return_value=date.today().isoformat()), \
+        with patch(f"{CR_MODULE}.get_last_sync_date", return_value=date.today().isoformat()), \
              patch(f"{CR_MODULE}._ensure_provider_calendars", return_value=[cal_effect]), \
              patch(f"{CR_MODULE}._daily_resync", return_value=[resync_effect]), \
              patch(f"{CR_MODULE}._refresh_lead_time_blocks", return_value=[lead_effect]), \
@@ -442,8 +480,7 @@ class TestScheduleLookupFailure:
         handler = CacheRefreshTask(MagicMock())
         lead_effect = MagicMock()
 
-        with patch(f"{CR_MODULE}.should_refresh_ttls", return_value=False), \
-             patch(f"{CR_MODULE}.get_last_sync_date", return_value=date.today().isoformat()), \
+        with patch(f"{CR_MODULE}.get_last_sync_date", return_value=date.today().isoformat()), \
              patch(f"{CR_MODULE}.get_schedulable_staff", side_effect=RuntimeError("db down")), \
              patch(f"{CR_MODULE}._ensure_provider_calendars") as mock_cal, \
              patch(f"{CR_MODULE}._reconcile_if_schedulable_changed") as mock_rec, \

@@ -162,9 +162,6 @@ class TestDateOverride:
 
 
 class TestAdminBlock:
-    def test_cache_key(self, sample_block):
-        assert sample_block.cache_key == "pa:blocks:provider-uuid-123:block-uuid-001"
-
     def test_to_dict(self, sample_block):
         d = sample_block.to_dict()
         assert d["id"] == "block-uuid-001"
@@ -224,9 +221,6 @@ class TestAdminBlock:
 
 
 class TestRecurringBlock:
-    def test_cache_key(self, sample_recurring_block):
-        assert sample_recurring_block.cache_key == "pa:recurring_blocks:provider-uuid-123:recurring-block-001"
-
     def test_to_dict(self, sample_recurring_block):
         d = sample_recurring_block.to_dict()
         assert d["id"] == "recurring-block-001"
@@ -275,9 +269,6 @@ class TestRecurringBlock:
 
 
 class TestProviderAvailabilityRule:
-    def test_cache_key(self, sample_rule):
-        assert sample_rule.cache_key == "pa:rules:provider-uuid-123:rule-uuid-001"
-
     def test_to_dict_structure(self, sample_rule):
         d = sample_rule.to_dict()
         assert d["provider_id"] == "provider-uuid-123"

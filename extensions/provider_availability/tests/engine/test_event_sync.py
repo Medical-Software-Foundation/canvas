@@ -1376,21 +1376,9 @@ class TestBuildBlockEventEffects:
 
 
 class TestBuildDeleteBlockEffects:
-    @patch(f"{MODULE}.get_event_ids")
-    def test_stored_ids_used(self, mock_get_ids, sample_block):
-        mock_get_ids.return_value = ["evt-1", "evt-2"]
-
-        result = build_delete_block_effects(PROVIDER_ID, sample_block)
-
-        assert mock_get_ids.mock_calls == [call(sample_block.id)]
-        assert len(result) == 2
-
     @patch(f"{MODULE}.provider_tz", return_value=ZoneInfo("UTC"))
     @patch(f"{MODULE}.get_admin_calendars")
-    @patch(f"{MODULE}.get_event_ids")
-    def test_time_range_fallback(self, mock_get_ids, mock_get_admin_cals, mock_tz, sample_block):
-        mock_get_ids.return_value = []
-
+    def test_time_range_fallback(self, mock_get_admin_cals, mock_tz, sample_block):
         mock_cal = MagicMock()
         mock_cal.id = "admin-cal-1"
         mock_get_admin_cals.return_value = [mock_cal]
@@ -1432,9 +1420,7 @@ class TestBuildDeleteBlockEffects:
 
     @patch(f"{MODULE}.provider_tz", return_value=ZoneInfo("UTC"))
     @patch(f"{MODULE}.get_admin_calendars")
-    @patch(f"{MODULE}.get_event_ids")
-    def test_no_events_found_returns_empty(self, mock_get_ids, mock_get_admin_cals, mock_tz, sample_block):
-        mock_get_ids.return_value = []
+    def test_no_events_found_returns_empty(self, mock_get_admin_cals, mock_tz, sample_block):
         mock_get_admin_cals.return_value = []
 
         result = build_delete_block_effects(PROVIDER_ID, sample_block)
@@ -1451,13 +1437,10 @@ class TestBuildDeleteBlockEffects:
 
     @patch(f"{MODULE}.provider_tz", return_value=ZoneInfo("UTC"))
     @patch(f"{MODULE}.get_admin_calendars")
-    @patch(f"{MODULE}.get_event_ids")
     def test_time_range_fallback_multiple_calendars(
-        self, mock_get_ids, mock_get_admin_cals, mock_tz, sample_block
+        self, mock_get_admin_cals, mock_tz, sample_block
     ):
-        """When stored IDs are empty, searches across multiple admin calendars."""
-        mock_get_ids.return_value = []
-
+        """Searches across multiple admin calendars."""
         mock_cal1 = MagicMock()
         mock_cal1.id = "admin-cal-1"
         mock_cal2 = MagicMock()
@@ -1870,12 +1853,9 @@ class TestBuildRecurringBlockSyncEffects:
 
 class TestBuildDeleteRecurringBlockEffects:
     @patch(f"{MODULE}.get_admin_calendars")
-    @patch(f"{MODULE}.get_event_ids")
     def test_fallback_to_title_match(
-        self, mock_get_ids, mock_get_admin_cals, sample_recurring_block
+        self, mock_get_admin_cals, sample_recurring_block
     ):
-        mock_get_ids.return_value = []
-
         mock_cal = MagicMock()
         mock_cal.id = "admin-cal-1"
         mock_get_admin_cals.return_value = [mock_cal]
@@ -1922,11 +1902,9 @@ class TestBuildDeleteRecurringBlockEffects:
         assert len(result) == 1
 
     @patch(f"{MODULE}.get_admin_calendars")
-    @patch(f"{MODULE}.get_event_ids")
     def test_no_events_returns_empty(
-        self, mock_get_ids, mock_get_admin_cals, sample_recurring_block
+        self, mock_get_admin_cals, sample_recurring_block
     ):
-        mock_get_ids.return_value = []
         mock_get_admin_cals.return_value = []
 
         result = build_delete_recurring_block_effects(
@@ -1936,12 +1914,10 @@ class TestBuildDeleteRecurringBlockEffects:
         assert result == []
 
     @patch(f"{MODULE}.get_admin_calendars")
-    @patch(f"{MODULE}.get_event_ids")
     def test_fallback_block_with_empty_reason(
-        self, mock_get_ids, mock_get_admin_cals
+        self, mock_get_admin_cals
     ):
         """Block with empty reason uses 'Blocked' as title to match."""
-        mock_get_ids.return_value = []
         mock_get_admin_cals.return_value = []
 
         block = RecurringBlock(
@@ -1957,13 +1933,10 @@ class TestBuildDeleteRecurringBlockEffects:
         assert result == []
 
     @patch(f"{MODULE}.get_admin_calendars")
-    @patch(f"{MODULE}.get_event_ids")
     def test_fallback_block_with_empty_reason_searches_blocked_and_legacy(
-        self, mock_get_ids, mock_get_admin_cals
+        self, mock_get_admin_cals
     ):
         """Block with empty reason searches for both 'Blocked' and RECURRING_BLOCK_TITLE."""
-        mock_get_ids.return_value = []
-
         mock_cal = MagicMock()
         mock_cal.id = "admin-cal-1"
         mock_get_admin_cals.return_value = [mock_cal]
@@ -2000,13 +1973,10 @@ class TestBuildDeleteRecurringBlockEffects:
         assert result == []
 
     @patch(f"{MODULE}.get_admin_calendars")
-    @patch(f"{MODULE}.get_event_ids")
     def test_fallback_multiple_calendars(
-        self, mock_get_ids, mock_get_admin_cals, sample_recurring_block
+        self, mock_get_admin_cals, sample_recurring_block
     ):
         """Fallback title-match searches across all admin calendars."""
-        mock_get_ids.return_value = []
-
         mock_cal1 = MagicMock()
         mock_cal1.id = "cal-1"
         mock_cal2 = MagicMock()

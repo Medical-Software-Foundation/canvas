@@ -11,8 +11,7 @@ from provider_availability.engine.roles import (
     is_schedulable_staff,
 )
 from provider_availability.engine.storage import (
-    CACHE_TTL_SECONDS,
-    SCHEDULABLE_ROLES_KEY,
+    SCHEDULABLE_ROLES_SETTING,
     get_schedulable_roles,
     set_schedulable_roles,
 )
@@ -38,21 +37,22 @@ def _staff(codes, role_type="ADMIN"):
 
 
 class TestSchedulableRolesStorage:
-    def test_unset_reads_as_not_configured(self, patch_cache):
+    def test_unset_reads_as_not_configured(self):
         assert get_schedulable_roles() is None
 
-    def test_set_then_get_roundtrips(self, patch_cache):
+    def test_set_then_get_roundtrips(self, custom_data):
         set_schedulable_roles(["CC", "MD"])
         assert get_schedulable_roles() == ["CC", "MD"]
-        assert patch_cache._store[SCHEDULABLE_ROLES_KEY] == ["CC", "MD"]
+        rows = custom_data["SettingRecord"].filter(key=SCHEDULABLE_ROLES_SETTING)
+        assert [r.value for r in rows] == [["CC", "MD"]]
 
-    def test_set_uses_cache_ttl(self, patch_cache):
+    def test_saving_again_replaces_the_one_row(self, custom_data):
         set_schedulable_roles(["CC"])
-        assert patch_cache.set.mock_calls == [
-            call(SCHEDULABLE_ROLES_KEY, ["CC"], timeout_seconds=CACHE_TTL_SECONDS)
-        ]
+        set_schedulable_roles(["MD"])
+        assert get_schedulable_roles() == ["MD"]
+        assert custom_data["SettingRecord"].filter(key=SCHEDULABLE_ROLES_SETTING).count() == 1
 
-    def test_empty_list_is_preserved_not_defaulted(self, patch_cache):
+    def test_empty_list_is_preserved_not_defaulted(self):
         # An explicit empty list must NOT fall back to the provider default.
         set_schedulable_roles([])
         assert get_schedulable_roles() == []

@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock, call, patch
 
+from provider_availability.engine.models import ProviderAvailabilityRule
+from provider_availability.engine.storage import get_all_rules
 from provider_availability.protocols.staff_lifecycle import (
     OnPluginInstalled,
     OnStaffActivated,
@@ -481,3 +483,58 @@ class TestInstallRunsOnUpdates:
             assert "avail" in handler.compute()
         assert mock_sync.mock_calls == [call("p1", schedulable_ids={"p1"})]
         assert mock_set.mock_calls == [call("events-2")]
+
+
+class TestInstallCopiesTheCacheFirst:
+    """An upgrade from a cache-backed version reads its data from custom data."""
+
+    def _seed_0_23_cache(self, store, synced_version):
+        rule = ProviderAvailabilityRule(id="r1", provider_id="p1")
+        store.update(
+            {
+                "pa:rules:index": ["pa:rules:p1:r1"],
+                "pa:rules:p1:r1": rule.to_dict(),
+                "pa:installed": "1",
+                "pa:synced_version": synced_version,
+            }
+        )
+
+    def test_same_layout_upgrade_copies_the_data_and_skips_the_full_resync(self, legacy_cache):
+        from provider_availability.protocols.staff_lifecycle import _event_layout_marker
+
+        self._seed_0_23_cache(legacy_cache._store, _event_layout_marker())
+
+        with patch(f"{SL_MODULE}.get_schedulable_staff", return_value=[]), \
+             patch(f"{SL_MODULE}.missing_clinic_calendar_effects", return_value=[]), \
+             patch(f"{SL_MODULE}.sync_provider_availability") as mock_sync:
+            result = OnPluginInstalled(MagicMock()).compute()
+
+        assert result == []
+        assert mock_sync.mock_calls == []
+        assert [r.id for r in get_all_rules()] == ["r1"]
+
+    def test_layout_change_rebuilds_from_the_copied_rules(self, legacy_cache):
+        self._seed_0_23_cache(legacy_cache._store, "events-0")
+        staff = MagicMock(id="p1")
+
+        with patch(f"{SL_MODULE}.get_schedulable_staff", return_value=[staff]), \
+             patch(f"{SL_MODULE}.missing_clinic_calendar_effects", return_value=[]), \
+             patch(f"{SL_MODULE}.sync_provider_availability", return_value=["avail"]) as mock_sync, \
+             patch(f"{SL_MODULE}.build_provider_lead_time_effects", return_value=[]):
+            result = OnPluginInstalled(MagicMock()).compute()
+
+        assert mock_sync.mock_calls == [call("p1", schedulable_ids={"p1"})]
+        assert result == ["avail"]
+
+    def test_a_failed_copy_returns_only_the_calendar_effects(self, caplog):
+        with patch(f"{SL_MODULE}.get_schedulable_staff", return_value=[MagicMock()]), \
+             patch(f"{SL_MODULE}.missing_clinic_calendar_effects", return_value=["new-cal"]), \
+             patch(f"{SL_MODULE}.migrate_cache_to_custom_data", side_effect=RuntimeError("namespace missing")), \
+             patch(f"{SL_MODULE}.is_first_install") as mock_first, \
+             patch(f"{SL_MODULE}.get_all_rules") as mock_rules:
+            result = OnPluginInstalled(MagicMock()).compute()
+
+        assert result == ["new-cal"]
+        assert mock_first.mock_calls == []
+        assert mock_rules.mock_calls == []
+        assert "PA_JOB_FAILED cache_migration all" in caplog.text

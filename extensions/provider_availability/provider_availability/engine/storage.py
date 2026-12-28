@@ -1,340 +1,173 @@
-"""Cache-based storage for provider availability rules and admin blocks."""
+"""Custom-data storage for provider availability rules, blocks and settings.
+
+The rows live in the ``canvas__provider_availability`` namespace (see
+``provider_availability.models``). Each rule and block row stores the full
+serialized dataclass in ``data``. Settings are one row each in
+``SettingRecord``, and saved admin views one row per staff member in
+``SavedViewRecord``. Backend errors propagate, so a missing namespace shows up
+as a failed request instead of an empty schedule.
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from canvas_sdk.caching.plugins import get_cache
-
 from provider_availability.engine.models import AdminBlock, ProviderAvailabilityRule, RecurringBlock
+from provider_availability.models import (
+    BlockMetadataRecord,
+    RecurringBlockMetadataRecord,
+    RuleRecord,
+    SavedViewRecord,
+    SettingRecord,
+)
 
-INDEX_KEY = "pa:rules:index"
-BLOCK_INDEX_KEY = "pa:blocks:index"
-RECURRING_BLOCK_INDEX_KEY = "pa:recurring_blocks:index"
-EVENT_IDS_PREFIX = "pa:event_ids:"
-SCHEDULABLE_ROLES_KEY = "pa:schedulable_roles"
-SCHEDULABLE_SEEN_KEY = "pa:schedulable_ids_seen"
-EXPIRED_SNOOZE_KEY = "pa:expired_snoozed"
-PRACTICE_TZ_KEY = "pa:practice_timezone"
-PROVIDER_TZ_PREFIX = "pa:provider_tz:"
-PROVIDER_TZ_INDEX_KEY = "pa:provider_tz:index"
-MY_VIEW_PREFIX = "pa:my_view:"
-MY_VIEW_INDEX_KEY = "pa:my_view:index"
-INSTALL_SENTINEL_KEY = "pa:installed"
-SYNCED_VERSION_KEY = "pa:synced_version"
-LAST_TTL_REFRESH_KEY = "pa:last_ttl_refresh"
-CACHE_TTL_SECONDS = 14 * 24 * 60 * 60 - 3600  # 14 days minus 1 hour buffer
-TTL_REFRESH_INTERVAL_SECONDS = 6 * 60 * 60  # 6 hours between full TTL refreshes
+PRACTICE_TZ_SETTING = "practice_timezone"
+PROVIDER_TZ_SETTING_PREFIX = "provider_timezone:"
+SCHEDULABLE_ROLES_SETTING = "schedulable_roles"
+SCHEDULABLE_SEEN_SETTING = "schedulable_ids_seen"
+EXPIRED_SNOOZE_SETTING = "expired_snoozed"
+INSTALLED_SETTING = "installed"
+SYNCED_VERSION_SETTING = "synced_version"
+LAST_SYNC_SETTING = "last_sync_date"
+MIGRATION_COMPLETE_SETTING = "migration_complete"
 
 
-def _get_cache() -> Any:
-    return get_cache()
+# ── Settings ───────────────────────────────────────────────────────────
+
+
+def _get_setting(key: str) -> Any:
+    """Return a setting's value, or None when it was never saved."""
+    row = SettingRecord.objects.filter(key=key).first()
+    return None if row is None else row.value
+
+
+def _set_setting(key: str, value: Any) -> None:
+    """Create or replace one setting row."""
+    SettingRecord.objects.update_or_create(key=key, defaults={"value": value})
+
+
+def _delete_setting(key: str) -> None:
+    SettingRecord.objects.filter(key=key).delete()
 
 
 # ── Rule CRUD ──────────────────────────────────────────────────────────
 
 
 def save_rule(rule: ProviderAvailabilityRule) -> None:
-    """Save a rule to cache and update the index."""
-    cache = _get_cache()
-    cache.set(rule.cache_key, rule.to_dict(), timeout_seconds=CACHE_TTL_SECONDS)
-    _add_to_index(rule.cache_key)
+    """Create or replace a rule's row."""
+    RuleRecord.objects.update_or_create(
+        rule_id=rule.id,
+        defaults={
+            "provider_id": rule.provider_id,
+            "group_id": rule.group_id or "",
+            "data": rule.to_dict(),
+        },
+    )
 
 
 def get_rule_by_id(provider_id: str, rule_id: str) -> ProviderAvailabilityRule | None:
     """Get a specific rule by provider ID and rule UUID."""
-    cache = _get_cache()
-    key = f"pa:rules:{provider_id}:{rule_id}"
-    data = cache.get(key)
-    if data is None:
-        return None
-    return ProviderAvailabilityRule.from_dict(data)
+    row = RuleRecord.objects.filter(provider_id=provider_id, rule_id=rule_id).first()
+    return None if row is None else ProviderAvailabilityRule.from_dict(row.data)
 
 
 def get_rules_for_provider(provider_id: str) -> list[ProviderAvailabilityRule]:
     """Get all rules for a specific provider."""
-    all_keys = _get_index()
-    prefix = f"pa:rules:{provider_id}:"
-    provider_keys = [k for k in all_keys if k.startswith(prefix)]
-
-    if not provider_keys:
-        return []
-
-    cache = _get_cache()
-    data_map = cache.get_many(provider_keys)
-    rules = []
-    for data in data_map.values():
-        if data is not None:
-            rules.append(ProviderAvailabilityRule.from_dict(data))
-    return rules
+    return [ProviderAvailabilityRule.from_dict(r.data) for r in RuleRecord.objects.filter(provider_id=provider_id)]
 
 
 def get_all_rules() -> list[ProviderAvailabilityRule]:
-    """Get all rules from cache."""
-    all_keys = _get_index()
-    if not all_keys:
-        return []
-
-    cache = _get_cache()
-    data_map = cache.get_many(all_keys)
-    rules = []
-    for data in data_map.values():
-        if data is not None:
-            rules.append(ProviderAvailabilityRule.from_dict(data))
-    return rules
+    """Get every stored rule."""
+    return [ProviderAvailabilityRule.from_dict(r.data) for r in RuleRecord.objects.all()]
 
 
 def delete_rule_by_id(provider_id: str, rule_id: str) -> bool:
     """Delete a specific rule by provider ID and rule UUID."""
-    cache = _get_cache()
-    key = f"pa:rules:{provider_id}:{rule_id}"
-    cache.delete(key)
-    _remove_from_index(key)
+    RuleRecord.objects.filter(provider_id=provider_id, rule_id=rule_id).delete()
     return True
 
 
 def delete_rules_for_provider(provider_id: str) -> int:
     """Delete all rules for a provider. Returns count of deleted rules."""
-    all_keys = _get_index()
-    prefix = f"pa:rules:{provider_id}:"
-    provider_keys = [k for k in all_keys if k.startswith(prefix)]
-
-    cache = _get_cache()
-    for key in provider_keys:
-        cache.delete(key)
-        _remove_from_index(key)
-
-    return len(provider_keys)
-
-
-# ── Rule index helpers ─────────────────────────────────────────────────
-
-
-def _get_index() -> list[str]:
-    """Get the list of all rule cache keys."""
-    cache = _get_cache()
-    index = cache.get(INDEX_KEY)
-    if index is None:
-        return []
-    return list(index)
-
-
-def _add_to_index(key: str) -> None:
-    """Add a key to the rule index."""
-    cache = _get_cache()
-    index = _get_index()
-    if key not in index:
-        index.append(key)
-    cache.set(INDEX_KEY, index, timeout_seconds=CACHE_TTL_SECONDS)
-
-
-def _remove_from_index(key: str) -> None:
-    """Remove a key from the rule index."""
-    cache = _get_cache()
-    index = _get_index()
-    if key in index:
-        index.remove(key)
-        cache.set(INDEX_KEY, index, timeout_seconds=CACHE_TTL_SECONDS)
-
-
-# ── Event ID mapping (rule → Canvas Event UUIDs) ─────────────────────
-
-
-def get_event_ids(rule_id: str) -> list[str]:
-    """Get stored Canvas Event UUIDs for a rule."""
-    cache = _get_cache()
-    data = cache.get(f"{EVENT_IDS_PREFIX}{rule_id}")
-    return list(data) if data else []
-
-
-def delete_event_ids(rule_id: str) -> None:
-    """Remove stored Canvas Event UUIDs for a rule."""
-    cache = _get_cache()
-    cache.delete(f"{EVENT_IDS_PREFIX}{rule_id}")
+    deleted, _ = RuleRecord.objects.filter(provider_id=provider_id).delete()
+    return int(deleted)
 
 
 # ── Admin Block CRUD ───────────────────────────────────────────────────
 
 
 def save_block(block: AdminBlock) -> None:
-    """Save an admin block to cache and update the block index."""
-    cache = _get_cache()
-    cache.set(block.cache_key, block.to_dict(), timeout_seconds=CACHE_TTL_SECONDS)
-    _add_to_block_index(block.cache_key)
+    """Create or replace an admin block's row."""
+    BlockMetadataRecord.objects.update_or_create(
+        block_id=block.id,
+        defaults={
+            "provider_id": block.provider_id,
+            "group_id": block.group_id or "",
+            "data": block.to_dict(),
+        },
+    )
 
 
 def get_blocks_for_provider(provider_id: str) -> list[AdminBlock]:
     """Get all admin blocks for a specific provider."""
-    all_keys = _get_block_index()
-    prefix = f"pa:blocks:{provider_id}:"
-    provider_keys = [k for k in all_keys if k.startswith(prefix)]
-
-    if not provider_keys:
-        return []
-
-    cache = _get_cache()
-    data_map = cache.get_many(provider_keys)
-    blocks = []
-    for data in data_map.values():
-        if data is not None:
-            blocks.append(AdminBlock.from_dict(data))
-    return blocks
+    return [AdminBlock.from_dict(r.data) for r in BlockMetadataRecord.objects.filter(provider_id=provider_id)]
 
 
 def get_block_by_id(provider_id: str, block_id: str) -> AdminBlock | None:
     """Get a specific block by provider ID and block UUID."""
-    cache = _get_cache()
-    key = f"pa:blocks:{provider_id}:{block_id}"
-    data = cache.get(key)
-    if data is None:
-        return None
-    return AdminBlock.from_dict(data)
+    row = BlockMetadataRecord.objects.filter(provider_id=provider_id, block_id=block_id).first()
+    return None if row is None else AdminBlock.from_dict(row.data)
 
 
 def get_all_blocks() -> list[AdminBlock]:
-    """Get all admin blocks from cache."""
-    all_keys = _get_block_index()
-    if not all_keys:
-        return []
-
-    cache = _get_cache()
-    data_map = cache.get_many(all_keys)
-    blocks = []
-    for data in data_map.values():
-        if data is not None:
-            blocks.append(AdminBlock.from_dict(data))
-    return blocks
+    """Get every stored admin block."""
+    return [AdminBlock.from_dict(r.data) for r in BlockMetadataRecord.objects.all()]
 
 
 def delete_block(provider_id: str, block_id: str) -> bool:
-    """Delete a specific admin block from cache."""
-    cache = _get_cache()
-    key = f"pa:blocks:{provider_id}:{block_id}"
-    cache.delete(key)
-    _remove_from_block_index(key)
+    """Delete a specific admin block."""
+    BlockMetadataRecord.objects.filter(provider_id=provider_id, block_id=block_id).delete()
     return True
-
-
-# ── Block index helpers ────────────────────────────────────────────────
-
-
-def _get_block_index() -> list[str]:
-    """Get the list of all block cache keys."""
-    cache = _get_cache()
-    index = cache.get(BLOCK_INDEX_KEY)
-    if index is None:
-        return []
-    return list(index)
-
-
-def _add_to_block_index(key: str) -> None:
-    """Add a key to the block index."""
-    cache = _get_cache()
-    index = _get_block_index()
-    if key not in index:
-        index.append(key)
-    cache.set(BLOCK_INDEX_KEY, index, timeout_seconds=CACHE_TTL_SECONDS)
-
-
-def _remove_from_block_index(key: str) -> None:
-    """Remove a key from the block index."""
-    cache = _get_cache()
-    index = _get_block_index()
-    if key in index:
-        index.remove(key)
-        cache.set(BLOCK_INDEX_KEY, index, timeout_seconds=CACHE_TTL_SECONDS)
 
 
 # ── Recurring Block CRUD ───────────────────────────────────────────────
 
 
 def save_recurring_block(block: RecurringBlock) -> None:
-    """Save a recurring block to cache and update the index."""
-    cache = _get_cache()
-    cache.set(block.cache_key, block.to_dict(), timeout_seconds=CACHE_TTL_SECONDS)
-    _add_to_recurring_block_index(block.cache_key)
+    """Create or replace a recurring block's row."""
+    RecurringBlockMetadataRecord.objects.update_or_create(
+        block_id=block.id,
+        defaults={
+            "provider_id": block.provider_id,
+            "group_id": block.group_id or "",
+            "hold_type": block.hold_type,
+            "data": block.to_dict(),
+        },
+    )
 
 
 def get_recurring_blocks_for_provider(provider_id: str) -> list[RecurringBlock]:
     """Get all recurring blocks for a specific provider."""
-    all_keys = _get_recurring_block_index()
-    prefix = f"pa:recurring_blocks:{provider_id}:"
-    provider_keys = [k for k in all_keys if k.startswith(prefix)]
-
-    if not provider_keys:
-        return []
-
-    cache = _get_cache()
-    data_map = cache.get_many(provider_keys)
-    blocks = []
-    for data in data_map.values():
-        if data is not None:
-            blocks.append(RecurringBlock.from_dict(data))
-    return blocks
+    return [
+        RecurringBlock.from_dict(r.data) for r in RecurringBlockMetadataRecord.objects.filter(provider_id=provider_id)
+    ]
 
 
 def get_all_recurring_blocks() -> list[RecurringBlock]:
-    """Get all recurring blocks from cache."""
-    all_keys = _get_recurring_block_index()
-    if not all_keys:
-        return []
-
-    cache = _get_cache()
-    data_map = cache.get_many(all_keys)
-    blocks = []
-    for data in data_map.values():
-        if data is not None:
-            blocks.append(RecurringBlock.from_dict(data))
-    return blocks
+    """Get every stored recurring block."""
+    return [RecurringBlock.from_dict(r.data) for r in RecurringBlockMetadataRecord.objects.all()]
 
 
 def get_recurring_block_by_id(provider_id: str, block_id: str) -> RecurringBlock | None:
     """Get a specific recurring block by provider ID and block UUID."""
-    cache = _get_cache()
-    key = f"pa:recurring_blocks:{provider_id}:{block_id}"
-    data = cache.get(key)
-    if data is None:
-        return None
-    return RecurringBlock.from_dict(data)
+    row = RecurringBlockMetadataRecord.objects.filter(provider_id=provider_id, block_id=block_id).first()
+    return None if row is None else RecurringBlock.from_dict(row.data)
 
 
 def delete_recurring_block(provider_id: str, block_id: str) -> bool:
-    """Delete a specific recurring block from cache."""
-    cache = _get_cache()
-    key = f"pa:recurring_blocks:{provider_id}:{block_id}"
-    cache.delete(key)
-    _remove_from_recurring_block_index(key)
+    """Delete a specific recurring block."""
+    RecurringBlockMetadataRecord.objects.filter(provider_id=provider_id, block_id=block_id).delete()
     return True
-
-
-# ── Recurring block index helpers ─────────────────────────────────────
-
-
-def _get_recurring_block_index() -> list[str]:
-    """Get the list of all recurring block cache keys."""
-    cache = _get_cache()
-    index = cache.get(RECURRING_BLOCK_INDEX_KEY)
-    if index is None:
-        return []
-    return list(index)
-
-
-def _add_to_recurring_block_index(key: str) -> None:
-    """Add a key to the recurring block index."""
-    cache = _get_cache()
-    index = _get_recurring_block_index()
-    if key not in index:
-        index.append(key)
-    cache.set(RECURRING_BLOCK_INDEX_KEY, index, timeout_seconds=CACHE_TTL_SECONDS)
-
-
-def _remove_from_recurring_block_index(key: str) -> None:
-    """Remove a key from the recurring block index."""
-    cache = _get_cache()
-    index = _get_recurring_block_index()
-    if key in index:
-        index.remove(key)
-        cache.set(RECURRING_BLOCK_INDEX_KEY, index, timeout_seconds=CACHE_TTL_SECONDS)
 
 
 # ── Group lookups ──────────────────────────────────────────────────────
@@ -342,35 +175,37 @@ def _remove_from_recurring_block_index(key: str) -> None:
 
 def get_rules_by_group(group_id: str) -> list[ProviderAvailabilityRule]:
     """Get all rules sharing a group_id."""
-    return [r for r in get_all_rules() if r.group_id == group_id]
+    if not group_id:
+        return []
+    return [ProviderAvailabilityRule.from_dict(r.data) for r in RuleRecord.objects.filter(group_id=group_id)]
 
 
 def get_blocks_by_group(group_id: str) -> list[AdminBlock]:
     """Get all admin blocks sharing a group_id."""
-    return [b for b in get_all_blocks() if b.group_id == group_id]
+    if not group_id:
+        return []
+    return [AdminBlock.from_dict(r.data) for r in BlockMetadataRecord.objects.filter(group_id=group_id)]
 
 
 def get_recurring_blocks_by_group(group_id: str) -> list[RecurringBlock]:
     """Get all recurring blocks sharing a group_id."""
-    return [b for b in get_all_recurring_blocks() if b.group_id == group_id]
+    if not group_id:
+        return []
+    return [RecurringBlock.from_dict(r.data) for r in RecurringBlockMetadataRecord.objects.filter(group_id=group_id)]
 
 
 # ── Daily sync date ────────────────────────────────────────────────────
 
-LAST_SYNC_KEY = "pa:last_sync_date"
-
 
 def get_last_sync_date() -> str:
     """Get the last daily sync date string (ISO format), or empty if never synced."""
-    cache = _get_cache()
-    val = cache.get(LAST_SYNC_KEY)
+    val = _get_setting(LAST_SYNC_SETTING)
     return str(val) if val else ""
 
 
 def set_last_sync_date(date_str: str) -> None:
     """Store today's date as the last sync date."""
-    cache = _get_cache()
-    cache.set(LAST_SYNC_KEY, date_str, timeout_seconds=CACHE_TTL_SECONDS)
+    _set_setting(LAST_SYNC_SETTING, date_str)
 
 
 # ── Expired-item snoozes ───────────────────────────────────────────────
@@ -378,157 +213,13 @@ def set_last_sync_date(date_str: str) -> None:
 
 def get_expired_snoozes() -> dict[str, str]:
     """Provider id → ISO date until which the expired-items question stays hidden."""
-    val = _get_cache().get(EXPIRED_SNOOZE_KEY)
+    val = _get_setting(EXPIRED_SNOOZE_SETTING)
     return dict(val) if isinstance(val, dict) else {}
 
 
 def set_expired_snoozes(snoozes: dict[str, str]) -> None:
-    """Store the snooze map. Kept alive past the cache TTL by refresh_all_ttls."""
-    _get_cache().set(EXPIRED_SNOOZE_KEY, snoozes, timeout_seconds=CACHE_TTL_SECONDS)
-
-
-# ── TTL refresh ────────────────────────────────────────────────────────
-
-
-def should_refresh_ttls() -> bool:
-    """Return True if enough time has elapsed since the last full TTL refresh."""
-    cache = _get_cache()
-    last = cache.get(LAST_TTL_REFRESH_KEY)
-    if last is None:
-        return True
-    try:
-        elapsed = _now_timestamp() - float(last)
-        return elapsed >= TTL_REFRESH_INTERVAL_SECONDS
-    except (ValueError, TypeError):
-        return True
-
-
-def mark_ttl_refresh_done() -> None:
-    """Record that a full TTL refresh just completed."""
-    cache = _get_cache()
-    cache.set(LAST_TTL_REFRESH_KEY, str(_now_timestamp()), timeout_seconds=CACHE_TTL_SECONDS)
-
-
-def _now_timestamp() -> float:
-    """Current UTC time as a POSIX timestamp."""
-    from datetime import UTC, datetime
-
-    return datetime.now(UTC).timestamp()
-
-
-def refresh_all_ttls() -> int:
-    """Refresh TTLs on all cached rules and blocks. Returns count of refreshed rules."""
-    cache = _get_cache()
-
-    # Refresh rules (use individual get() calls — get_many returns prefixed keys)
-    all_keys = _get_index()
-    refreshed = 0
-    if all_keys:
-        stale_keys = []
-        for key in all_keys:
-            data = cache.get(key)
-            if data is not None:
-                cache.set(key, data, timeout_seconds=CACHE_TTL_SECONDS)
-                refreshed += 1
-            else:
-                stale_keys.append(key)
-
-        for key in stale_keys:
-            _remove_from_index(key)
-
-        current_index = _get_index()
-        if current_index:
-            cache.set(INDEX_KEY, current_index, timeout_seconds=CACHE_TTL_SECONDS)
-
-    # Refresh event_id mappings for all active rules
-    for key in all_keys:
-        parts = key.split(":")
-        if len(parts) == 4:
-            rule_id = parts[3]
-            eid_key = f"{EVENT_IDS_PREFIX}{rule_id}"
-            eid_data = cache.get(eid_key)
-            if eid_data is not None:
-                cache.set(eid_key, eid_data, timeout_seconds=CACHE_TTL_SECONDS)
-
-    # Refresh blocks
-    block_keys = _get_block_index()
-    if block_keys:
-        stale_block_keys = []
-        for key in block_keys:
-            data = cache.get(key)
-            if data is not None:
-                cache.set(key, data, timeout_seconds=CACHE_TTL_SECONDS)
-            else:
-                stale_block_keys.append(key)
-
-        for key in stale_block_keys:
-            _remove_from_block_index(key)
-
-        current_block_index = _get_block_index()
-        if current_block_index:
-            cache.set(BLOCK_INDEX_KEY, current_block_index, timeout_seconds=CACHE_TTL_SECONDS)
-
-    # Refresh recurring blocks
-    recurring_keys = _get_recurring_block_index()
-    if recurring_keys:
-        stale_recurring_keys = []
-        for key in recurring_keys:
-            data = cache.get(key)
-            if data is not None:
-                cache.set(key, data, timeout_seconds=CACHE_TTL_SECONDS)
-            else:
-                stale_recurring_keys.append(key)
-
-        for key in stale_recurring_keys:
-            _remove_from_recurring_block_index(key)
-
-        current_recurring_index = _get_recurring_block_index()
-        if current_recurring_index:
-            cache.set(RECURRING_BLOCK_INDEX_KEY, current_recurring_index, timeout_seconds=CACHE_TTL_SECONDS)
-
-    # Refresh practice timezone
-    tz_val = cache.get(PRACTICE_TZ_KEY)
-    if tz_val is not None:
-        cache.set(PRACTICE_TZ_KEY, tz_val, timeout_seconds=CACHE_TTL_SECONDS)
-
-    # Refresh schedulable roles, the bookable set the background job last
-    # reconciled against (if it lapsed, the next change would go unapplied), and
-    # the version install last synced (if it lapsed, a same-version redeploy
-    # would rebuild every event)
-    for key in (SCHEDULABLE_ROLES_KEY, SCHEDULABLE_SEEN_KEY, EXPIRED_SNOOZE_KEY, SYNCED_VERSION_KEY):
-        val = cache.get(key)
-        if val is not None:
-            cache.set(key, val, timeout_seconds=CACHE_TTL_SECONDS)
-
-    # Refresh provider timezones
-    tz_index = _get_provider_tz_index()
-    if tz_index:
-        for pid in tz_index:
-            tz_key = f"{PROVIDER_TZ_PREFIX}{pid}"
-            tz_data = cache.get(tz_key)
-            if tz_data is not None:
-                cache.set(tz_key, tz_data, timeout_seconds=CACHE_TTL_SECONDS)
-        cache.set(PROVIDER_TZ_INDEX_KEY, tz_index, timeout_seconds=CACHE_TTL_SECONDS)
-
-    # Refresh saved per-staff views
-    view_index = _get_my_view_index()
-    if view_index:
-        for sid in view_index:
-            view_key = f"{MY_VIEW_PREFIX}{sid}"
-            view_data = cache.get(view_key)
-            if view_data is not None:
-                cache.set(view_key, view_data, timeout_seconds=CACHE_TTL_SECONDS)
-        cache.set(MY_VIEW_INDEX_KEY, view_index, timeout_seconds=CACHE_TTL_SECONDS)
-
-    # Refresh install sentinel
-    sentinel = cache.get(INSTALL_SENTINEL_KEY)
-    if sentinel is not None:
-        cache.set(INSTALL_SENTINEL_KEY, sentinel, timeout_seconds=CACHE_TTL_SECONDS)
-
-    # Mark that we just completed a full refresh
-    mark_ttl_refresh_done()
-
-    return refreshed
+    """Store the snooze map."""
+    _set_setting(EXPIRED_SNOOZE_SETTING, snoozes)
 
 
 # ── Practice timezone ─────────────────────────────────────────────────
@@ -536,51 +227,43 @@ def refresh_all_ttls() -> int:
 
 def get_practice_timezone() -> str:
     """Get the practice timezone name, defaulting to UTC."""
-    cache = _get_cache()
-    val = cache.get(PRACTICE_TZ_KEY)
+    val = _get_setting(PRACTICE_TZ_SETTING)
     return str(val) if val else "UTC"
 
 
 def set_practice_timezone(tz_name: str) -> None:
     """Store the practice timezone name."""
-    cache = _get_cache()
-    cache.set(PRACTICE_TZ_KEY, tz_name, timeout_seconds=CACHE_TTL_SECONDS)
+    _set_setting(PRACTICE_TZ_SETTING, tz_name)
 
 
 # ── Schedulable roles ─────────────────────────────────────────────────
+
 
 def get_schedulable_roles() -> list[str] | None:
     """Get the StaffRole internal codes a practice chose as schedulable.
 
     Returns None when roles were never configured. Callers treat that as
-    "every staff member with a Provider role type", which is what the plugin
-    did before roles were configurable, so an upgrade changes nobody's
-    bookability until a practice saves its own list.
+    "every staff member with a Provider role type", so nobody's bookability
+    changes until a practice saves its own list.
     """
-    cache = _get_cache()
-    val = cache.get(SCHEDULABLE_ROLES_KEY)
-    if val is None:
-        return None
-    return list(val)
+    val = _get_setting(SCHEDULABLE_ROLES_SETTING)
+    return None if val is None else list(val)
+
+
+def set_schedulable_roles(codes: list[str]) -> None:
+    """Store the schedulable role internal codes."""
+    _set_setting(SCHEDULABLE_ROLES_SETTING, list(codes))
 
 
 def get_seen_schedulable_ids() -> list[str] | None:
     """The schedulable staff ids availability was last reconciled against."""
-    cache = _get_cache()
-    val = cache.get(SCHEDULABLE_SEEN_KEY)
+    val = _get_setting(SCHEDULABLE_SEEN_SETTING)
     return None if val is None else list(val)
 
 
 def set_seen_schedulable_ids(ids: list[str]) -> None:
     """Record the schedulable staff ids availability now reflects."""
-    cache = _get_cache()
-    cache.set(SCHEDULABLE_SEEN_KEY, sorted(ids), timeout_seconds=CACHE_TTL_SECONDS)
-
-
-def set_schedulable_roles(codes: list[str]) -> None:
-    """Store the schedulable role internal codes."""
-    cache = _get_cache()
-    cache.set(SCHEDULABLE_ROLES_KEY, codes, timeout_seconds=CACHE_TTL_SECONDS)
+    _set_setting(SCHEDULABLE_SEEN_SETTING, sorted(ids))
 
 
 # ── Per-provider timezone ────────────────────────────────────────────
@@ -588,151 +271,90 @@ def set_schedulable_roles(codes: list[str]) -> None:
 
 def get_provider_timezone(provider_id: str) -> str | None:
     """Get a provider's timezone, or None if not explicitly set."""
-    cache = _get_cache()
-    val = cache.get(f"{PROVIDER_TZ_PREFIX}{provider_id}")
+    val = _get_setting(f"{PROVIDER_TZ_SETTING_PREFIX}{provider_id}")
     return str(val) if val else None
 
 
 def set_provider_timezone(provider_id: str, tz_name: str) -> None:
-    """Store a provider's timezone and update the provider TZ index."""
-    cache = _get_cache()
-    cache.set(f"{PROVIDER_TZ_PREFIX}{provider_id}", tz_name, timeout_seconds=CACHE_TTL_SECONDS)
-    _add_to_provider_tz_index(provider_id)
+    """Store a provider's timezone."""
+    _set_setting(f"{PROVIDER_TZ_SETTING_PREFIX}{provider_id}", tz_name)
 
 
 def clear_provider_timezone(provider_id: str) -> None:
     """Remove a provider's explicit timezone (reverts to practice TZ)."""
-    cache = _get_cache()
-    cache.delete(f"{PROVIDER_TZ_PREFIX}{provider_id}")
-    _remove_from_provider_tz_index(provider_id)
+    _delete_setting(f"{PROVIDER_TZ_SETTING_PREFIX}{provider_id}")
 
 
 def get_all_provider_timezones() -> dict[str, str]:
     """Return a dict of {provider_id: timezone} for all providers with explicit TZ."""
-    cache = _get_cache()
-    index = _get_provider_tz_index()
-    if not index:
-        return {}
-    result: dict[str, str] = {}
-    for pid in index:
-        val = cache.get(f"{PROVIDER_TZ_PREFIX}{pid}")
-        if val:
-            result[pid] = str(val)
-    return result
-
-
-def _get_provider_tz_index() -> list[str]:
-    """Get the list of provider IDs with explicit timezone set."""
-    cache = _get_cache()
-    index = cache.get(PROVIDER_TZ_INDEX_KEY)
-    if index is None:
-        return []
-    return list(index)
-
-
-def _add_to_provider_tz_index(provider_id: str) -> None:
-    """Add a provider ID to the provider TZ index."""
-    cache = _get_cache()
-    index = _get_provider_tz_index()
-    if provider_id not in index:
-        index.append(provider_id)
-    cache.set(PROVIDER_TZ_INDEX_KEY, index, timeout_seconds=CACHE_TTL_SECONDS)
-
-
-def _remove_from_provider_tz_index(provider_id: str) -> None:
-    """Remove a provider ID from the provider TZ index."""
-    cache = _get_cache()
-    index = _get_provider_tz_index()
-    if provider_id in index:
-        index.remove(provider_id)
-        cache.set(PROVIDER_TZ_INDEX_KEY, index, timeout_seconds=CACHE_TTL_SECONDS)
+    prefix_len = len(PROVIDER_TZ_SETTING_PREFIX)
+    return {
+        row.key[prefix_len:]: str(row.value)
+        for row in SettingRecord.objects.filter(key__startswith=PROVIDER_TZ_SETTING_PREFIX)
+        if row.value
+    }
 
 
 # ── Per-staff saved view ──────────────────────────────────────────────
 #
 # The set of providers a staff member chose to see by default in the admin UI.
-# Per-staff rather than global: two people managing different providers should
-# not overwrite each other. An empty or absent list means "show everyone",
-# which is the behavior before anyone saves a view.
+# An empty or absent list means "show everyone".
 
 
 def get_my_view(staff_id: str) -> list[str]:
     """Get the provider ids this staff member saved as their default view."""
     if not staff_id:
         return []
-    cache = _get_cache()
-    data = cache.get(f"{MY_VIEW_PREFIX}{staff_id}")
-    return list(data) if data else []
+    row = SavedViewRecord.objects.filter(staff_id=staff_id).first()
+    return list(row.provider_ids) if row and row.provider_ids else []
 
 
 def set_my_view(staff_id: str, provider_ids: list[str]) -> None:
-    """Save this staff member's default view and index it for TTL refresh."""
+    """Save this staff member's default view."""
     if not staff_id:
         return
-    cache = _get_cache()
-    cache.set(f"{MY_VIEW_PREFIX}{staff_id}", provider_ids, timeout_seconds=CACHE_TTL_SECONDS)
-    _add_to_my_view_index(staff_id)
+    SavedViewRecord.objects.update_or_create(staff_id=staff_id, defaults={"provider_ids": list(provider_ids)})
 
 
 def clear_my_view(staff_id: str) -> None:
     """Remove this staff member's saved view, reverting them to seeing everyone."""
     if not staff_id:
         return
-    cache = _get_cache()
-    cache.delete(f"{MY_VIEW_PREFIX}{staff_id}")
-    _remove_from_my_view_index(staff_id)
+    SavedViewRecord.objects.filter(staff_id=staff_id).delete()
 
 
-def _get_my_view_index() -> list[str]:
-    """Get the list of staff ids that have a saved view."""
-    cache = _get_cache()
-    index = cache.get(MY_VIEW_INDEX_KEY)
-    if index is None:
-        return []
-    return list(index)
-
-
-def _add_to_my_view_index(staff_id: str) -> None:
-    """Add a staff id to the saved-view index."""
-    cache = _get_cache()
-    index = _get_my_view_index()
-    if staff_id not in index:
-        index.append(staff_id)
-    cache.set(MY_VIEW_INDEX_KEY, index, timeout_seconds=CACHE_TTL_SECONDS)
-
-
-def _remove_from_my_view_index(staff_id: str) -> None:
-    """Remove a staff id from the saved-view index."""
-    cache = _get_cache()
-    index = _get_my_view_index()
-    if staff_id in index:
-        index.remove(staff_id)
-        cache.set(MY_VIEW_INDEX_KEY, index, timeout_seconds=CACHE_TTL_SECONDS)
-
-
-# ── Install sentinel ──────────────────────────────────────────────────
+# ── Install markers ───────────────────────────────────────────────────
 
 
 def is_first_install() -> bool:
     """Return True if the plugin has never been installed before."""
-    cache = _get_cache()
-    return cache.get(INSTALL_SENTINEL_KEY) is None
+    return _get_setting(INSTALLED_SETTING) is None
 
 
 def mark_installed() -> None:
     """Record that the plugin has been installed."""
-    cache = _get_cache()
-    cache.set(INSTALL_SENTINEL_KEY, "1", timeout_seconds=CACHE_TTL_SECONDS)
+    _set_setting(INSTALLED_SETTING, True)
 
 
 def get_synced_version() -> str:
-    """Return the plugin version whose events were last fully synced, or ''."""
-    cache = _get_cache()
-    val = cache.get(SYNCED_VERSION_KEY)
+    """Return the event layout marker whose events were last fully synced, or ''."""
+    val = _get_setting(SYNCED_VERSION_SETTING)
     return str(val) if val else ""
 
 
 def set_synced_version(version: str) -> None:
-    """Record the plugin version that a full event sync was last run for."""
-    cache = _get_cache()
-    cache.set(SYNCED_VERSION_KEY, version, timeout_seconds=CACHE_TTL_SECONDS)
+    """Record the event layout marker that a full event sync was last run for."""
+    _set_setting(SYNCED_VERSION_SETTING, version)
+
+
+# ── Cache migration flag ──────────────────────────────────────────────
+
+
+def is_migration_complete() -> bool:
+    """Return True once the plugin cache has been copied into custom data."""
+    return bool(_get_setting(MIGRATION_COMPLETE_SETTING))
+
+
+def mark_migration_complete() -> None:
+    """Record that the plugin cache has been copied into custom data."""
+    _set_setting(MIGRATION_COMPLETE_SETTING, True)

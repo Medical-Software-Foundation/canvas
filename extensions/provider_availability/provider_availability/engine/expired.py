@@ -18,7 +18,6 @@ from logger import log
 
 from provider_availability.engine.storage import (
     delete_block,
-    delete_event_ids,
     delete_recurring_block,
     delete_rule_by_id,
     get_all_blocks,
@@ -140,7 +139,6 @@ def remove_expired(keys: list[str], provider_ids: list[str], today: date | None 
             continue
         if f"rule:{rule.id}" in picked and rule.effective_end and rule.effective_end < cutoff:
             delete_rule_by_id(rule.provider_id, rule.id)
-            delete_event_ids(rule.id)
             removed += 1
             continue
         kept = [o for o in rule.date_overrides if not (o.date < cutoff and f"override:{rule.id}:{o.date.isoformat()}" in picked)]
@@ -151,12 +149,10 @@ def remove_expired(keys: list[str], provider_ids: list[str], today: date | None 
     for block in get_all_blocks():
         if block.provider_id in wanted and f"block:{block.id}" in picked and block.end.date() < cutoff:
             delete_block(block.provider_id, block.id)
-            delete_event_ids(block.id)
             removed += 1
     for rb in get_all_recurring_blocks():
         if rb.provider_id in wanted and f"recurring:{rb.id}" in picked and rb.effective_end and rb.effective_end < cutoff:
             delete_recurring_block(rb.provider_id, rb.id)
-            delete_event_ids(rb.id)
             removed += 1
     log.info("remove_expired: dropped %d of %d picked items", removed, len(picked))
     return removed

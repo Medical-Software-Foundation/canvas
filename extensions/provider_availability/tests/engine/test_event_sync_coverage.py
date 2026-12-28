@@ -339,13 +339,10 @@ class TestBuildBlockEventEffectsLocations:
 class TestBuildDeleteBlockEffectsTitleFallback:
     @patch(f"{MODULE}.provider_tz", return_value=ZoneInfo("UTC"))
     @patch(f"{MODULE}.get_admin_calendars")
-    @patch(f"{MODULE}.get_event_ids")
     def test_title_fallback_when_time_match_empty(
-        self, mock_get_ids, mock_get_admin_cals, mock_tz, sample_block
+        self, mock_get_admin_cals, mock_tz, sample_block
     ):
-        """When no stored IDs and time-range match is empty, fall back to title match (lines 540-548)."""
-        mock_get_ids.return_value = []
-
+        """When the time-range match is empty, fall back to title match."""
         mock_cal = MagicMock()
         mock_cal.id = "admin-cal-1"
         mock_get_admin_cals.return_value = [mock_cal]
@@ -371,14 +368,12 @@ class TestBuildDeleteBlockEffectsTitleFallback:
 
     @patch(f"{MODULE}.provider_tz", return_value=ZoneInfo("UTC"))
     @patch(f"{MODULE}.get_admin_calendars")
-    @patch(f"{MODULE}.get_event_ids")
     def test_title_fallback_uses_blocked_when_no_reason(
-        self, mock_get_ids, mock_get_admin_cals, mock_tz
+        self, mock_get_admin_cals, mock_tz
     ):
         """Empty-reason block uses 'Blocked' as fallback title (line 527 + 541-548)."""
         from provider_availability.engine.models import AdminBlock
 
-        mock_get_ids.return_value = []
         mock_cal = MagicMock()
         mock_cal.id = "admin-cal-1"
         mock_get_admin_cals.return_value = [mock_cal]
