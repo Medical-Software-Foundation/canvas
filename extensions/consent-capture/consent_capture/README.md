@@ -157,13 +157,21 @@ open the box on **Type** when typed signatures are accepted; touch screens open 
 
 The Consents list has a checkbox on every Required and Optional consent, a **Select
 all** at the top and in each section, and **Start (N)**. Staff choose each consent's
-method (only the methods it offers; Written only when it can be signed on the
-device), answer **Who is giving consent?**, capacity and the effective date once,
+method (only the methods it offers; a Written consent that can be signed on the device
+shows **Sign on device** | **Camera or upload** below it, with **Sign on device** selected), answer **Who is giving consent?**, capacity and the effective date once,
 and hand the device over. The signer goes through "Consent 1 of N" with **Accept
 and Sign** or **Skip**, and **Review consents** shows each one's status with **Sign now** and
 **Decline** for anything unfinished. **Record Consents (N)** records only the
 finished ones, each with its own signature, PDF and FHIR `Consent`; the rest stay
-Needed. With **Allow reusing a signature** on, later consents offer the signer's
+Needed. Written consents not signed on the device skip the signer: on **Review consents** staff use
+**Add document** (the same camera and upload screens as one consent), and the PDF is
+sent with the rest at **Record Consents (N)**. With nothing to sign on the device, the
+hand-off is skipped. **Start (1)** with a single consent selected opens
+the same flow as selecting that consent's name.
+
+The **×** closes the window from every screen. On the list, the done screens and the
+viewer it closes at once; anywhere else it asks **Close without recording?** first
+(**Keep working** / **Close**). With **Allow reusing a signature** on, later consents offer the signer's
 first signature for them to accept. The PDF notes "Signer applied the signature
 from an earlier consent in this session and accepted this consent separately."
 

@@ -191,15 +191,23 @@ and On File shows how it was signed.
 ## 4a. Recording several consents at once
 
 1. On the Consents window, check the consents to record, or use **Select all**. Selecting a
-   consent's name still opens it on its own.
+   consent's name still opens it on its own, and so does **Start (1)** with one consent checked.
 2. Tap **Start**. Choose how each consent is being obtained, then answer **Who is giving
-   consent?**, capacity, and the effective date once for all of them.
+   consent?**, capacity, and the effective date once for all of them. When a Written
+   consent can be signed on the device, **Sign on device** is selected below **Written**.
+   Select **Camera or upload** for a form the patient already signed on paper.
 3. Tap **Continue**, hand the device to the signer, and tap **Start Signing**. The signer
-   goes through each consent ("Consent 1 of 3"), answers its questions, and taps **Accept
-   and Sign** or **Skip**.
-4. On **Review consents**, each consent shows its status. Use **Sign now** for one that wasn't
+   goes through each consent to sign on the device ("Consent 1 of 3"), answers its
+   questions, and taps **Accept and Sign** or **Skip**. With nothing to sign on the device,
+   this step is skipped.
+4. On **Review consents**, each consent shows its status. Use **Add document** to photograph
+   or upload the signed form for a Written consent that isn't signed on the device, **Sign now** for one that wasn't
    signed, or **Decline** when the patient declines it.
 5. Tap **Record Consents**. Only finished consents are recorded; the rest stay Needed.
+
+The **×** at the top right closes the window from any screen. Before anything is recorded,
+or when some consents could not be recorded, it asks first, since closing discards what
+was entered.
 
 A declined consent shows as **Declined** under On File and no longer turns the **Consents**
 button red. It stays in the list with a gray **Declined** tag, so it can be recorded later if
