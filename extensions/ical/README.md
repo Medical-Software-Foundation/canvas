@@ -10,6 +10,13 @@ each active practice location. The feeds include event title, location,
 start time, duration, organizer name and email, and appointment status. They
 do not include patient identifiers or any clinical detail.
 
+The feeds list only appointments that are still happening. Cancelled and
+no-show appointments, appointments entered in error, appointments whose note
+was cancelled or deleted, and the original of a rescheduled appointment are
+left out, so they disappear from the subscribed calendar the next time the
+calendar app refreshes the feed. How often that happens is set by the calendar
+app, not by Canvas.
+
 ## Problem it solves
 
 Providers commonly maintain a personal calendar outside Canvas (Google,

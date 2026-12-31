@@ -4,7 +4,8 @@ from base64 import b64encode, b64decode
 from hashlib import sha256
 from http import HTTPStatus
 
-from canvas_sdk.v1.data.appointment import Appointment
+from canvas_sdk.v1.data.appointment import Appointment, AppointmentProgressStatus
+from canvas_sdk.v1.data.note import NoteStates
 from canvas_sdk.v1.data.staff import Staff
 from canvas_sdk.v1.data.practicelocation import PracticeLocation
 from canvas_sdk.effects import Effect
@@ -14,6 +15,32 @@ from canvas_sdk.handlers.simple_api import Credentials, StaffSessionAuthMixin, S
 from ical.icalendar import Calendar, Event
 
 from canvas_sdk.templates import render_to_string
+
+
+# Appointments that are no longer happening. They are left out of the feed
+# rather than sent as STATUS:CANCELLED, because Google Calendar shows a
+# cancelled event in a subscribed feed as if it were still booked, and a
+# calendar app removes an event once it drops out of the feed.
+EXCLUDED_STATUSES = [AppointmentProgressStatus.CANCELLED, AppointmentProgressStatus.NOSHOWED]
+# Cancelling or deleting from the note footer changes only the note's state,
+# so the appointment status alone does not catch every cancellation.
+EXCLUDED_NOTE_STATES = [NoteStates.CANCELLED, NoteStates.DELETED, NoteStates.NOSHOW]
+
+
+def subscribable_appointments(**filters):
+    """Appointments in the feed window that are still happening."""
+    one_month_ago = arrow.utcnow().shift(months=-1).datetime
+    one_year_hence = arrow.utcnow().shift(years=1).datetime
+    return (
+        Appointment.objects.filter(**filters)
+        .filter(start_time__gte=one_month_ago, start_time__lte=one_year_hence)
+        .filter(entered_in_error__isnull=True)
+        .exclude(status__in=EXCLUDED_STATUSES)
+        .exclude(note__current_state__state__in=EXCLUDED_NOTE_STATES)
+        # A rescheduled appointment stays behind as its own row, linked to
+        # the new one. Only the new one belongs on the calendar.
+        .exclude(appointment_rescheduled_to__isnull=False)
+    )
 
 
 class Information(StaffSessionAuthMixin, SimpleAPI):
@@ -78,9 +105,7 @@ class Calendars(SimpleAPI):
         location = PracticeLocation.objects.get(id=location_id)
         calendar_name = f"Location Appointments {location.short_name}"
 
-        one_month_ago = arrow.utcnow().shift(months=-1).datetime
-        one_year_hence = arrow.utcnow().shift(years=1).datetime
-        appt_data = Appointment.objects.filter(location__id=location_id).filter(start_time__gte=one_month_ago, start_time__lte=one_year_hence).values(
+        appt_data = subscribable_appointments(location__id=location_id).values(
             "id",
             "note_type__display",
             "start_time",
@@ -130,9 +155,7 @@ class Calendars(SimpleAPI):
         provider = Staff.objects.get(id=provider_id)
         calendar_name = f"Provider Appointments {provider.first_name} {provider.last_name}"
 
-        one_month_ago = arrow.utcnow().shift(months=-1).datetime
-        one_year_hence = arrow.utcnow().shift(years=1).datetime
-        appt_data = Appointment.objects.filter(provider__id=provider_id).filter(start_time__gte=one_month_ago, start_time__lte=one_year_hence).values(
+        appt_data = subscribable_appointments(provider__id=provider_id).values(
             "id",
             "note_type__display",
             "start_time",
