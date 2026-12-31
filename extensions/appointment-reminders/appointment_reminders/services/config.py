@@ -42,6 +42,10 @@ _CAMPAIGN_CONFIG_FIELDS = {
     "telehealth_email_template",
     "telehealth_channels",
     "telehealth_intervals",
+    "postvisit_enabled",
+    "postvisit_sms_template",
+    "postvisit_email_template",
+    "postvisit_channels",
     "note_type_reminders",
     "default_attribution",
     "business_line_overrides",
@@ -93,6 +97,12 @@ _NOTE_TYPE_FIELDS = {
     "telehealth_email_template",
     "telehealth_channels",
     "telehealth_intervals",
+    # Post-visit
+    "postvisit_enabled",
+    "postvisit_override",
+    "postvisit_sms_template",
+    "postvisit_email_template",
+    "postvisit_channels",
 }
 
 # Single-template keys from 0.2.x that map to dual template fields
@@ -150,6 +160,13 @@ class NoteTypeCampaignConfig:
     telehealth_channels: list[str] = field(default_factory=list)
     telehealth_intervals: list[int] = field(default_factory=list)
 
+    # Post-visit
+    postvisit_enabled: bool | None = None
+    postvisit_override: bool = False
+    postvisit_sms_template: str = ""
+    postvisit_email_template: str = ""
+    postvisit_channels: list[str] = field(default_factory=list)
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         return {
@@ -184,6 +201,11 @@ class NoteTypeCampaignConfig:
             "telehealth_email_template": self.telehealth_email_template,
             "telehealth_channels": self.telehealth_channels,
             "telehealth_intervals": self.telehealth_intervals,
+            "postvisit_enabled": self.postvisit_enabled,
+            "postvisit_override": self.postvisit_override,
+            "postvisit_sms_template": self.postvisit_sms_template,
+            "postvisit_email_template": self.postvisit_email_template,
+            "postvisit_channels": self.postvisit_channels,
         }
 
     @classmethod
@@ -324,6 +346,20 @@ class CampaignConfig:
     telehealth_channels: list[str] = field(default_factory=lambda: ["sms", "email"])
     telehealth_intervals: list[int] = field(default_factory=lambda: [15])  # 15min before
 
+    # Post-visit campaign: sent once when an appointment is checked out (exited)
+    postvisit_enabled: bool = False
+    postvisit_sms_template: str = (
+        "Hi {{patient_first_name}}, thanks for visiting {{business_line_attribution}} today. "
+        "Your visit summary is available in your patient portal. "
+        "Questions? Call {{location_phone}}. Reply STOP to opt out."
+    )
+    postvisit_email_template: str = (
+        "<p>Hi {{patient_first_name}}, thanks for visiting {{business_line_attribution}} today.</p>"
+        "<p>Your visit summary is available in your patient portal. "
+        "Questions? Call {{location_phone}}.</p>"
+    )
+    postvisit_channels: list[str] = field(default_factory=lambda: ["sms"])
+
     # Per-note-type overrides (keyed by note_type_id)
     note_type_reminders: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -414,6 +450,10 @@ class CampaignConfig:
             "telehealth_email_template": self.telehealth_email_template,
             "telehealth_channels": self.telehealth_channels,
             "telehealth_intervals": self.telehealth_intervals,
+            "postvisit_enabled": self.postvisit_enabled,
+            "postvisit_sms_template": self.postvisit_sms_template,
+            "postvisit_email_template": self.postvisit_email_template,
+            "postvisit_channels": self.postvisit_channels,
             "note_type_reminders": self.note_type_reminders,
             "default_attribution": self.default_attribution,
             "business_line_overrides": self.business_line_overrides,
@@ -631,6 +671,13 @@ _CAMPAIGN_SPEC = {
         "email": "telehealth_email_template",
         "override": "telehealth_override",
         "intervals": "telehealth_intervals",
+    },
+    "postvisit": {
+        "enabled": "postvisit_enabled",
+        "channels": "postvisit_channels",
+        "sms": "postvisit_sms_template",
+        "email": "postvisit_email_template",
+        "override": "postvisit_override",
     },
 }
 
