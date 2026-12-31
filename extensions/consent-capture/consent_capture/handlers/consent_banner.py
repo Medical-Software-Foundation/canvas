@@ -1,8 +1,8 @@
 """Chart banner alert for outstanding required consents.
 
 Surfaces a warning banner on the patient's chart whenever the patient has at least
-one required consent that is not on file (never recorded, or expired), and clears
-it once none remain. Recomputed whenever the patient's consents change (recorded,
+one required consent still due (never recorded, expired, or declined for a reason
+the practice keeps red), and clears it once none remain. Recomputed whenever the patient's consents change (recorded,
 updated, or deleted) and when the patient record changes.
 
 Banners can only carry an ``href`` link, not launch the in-EHR modal, so this one

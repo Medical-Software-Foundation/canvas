@@ -55,8 +55,9 @@ def banners_enabled(raw):
 ACCEPTED_STATES = ("accepted", "accepted_via_patient_portal")
 
 # Consent states that mean the patient declined. A declined consent has been asked
-# and answered, so it counts as done for the red button and the chart banner (it is
-# listed as "Declined" under On File, never as permission).
+# and answered, so it counts as done for the red button and the chart banner unless
+# the practice keeps its reason red (it is listed as "Declined" under On File, never
+# as permission).
 DECLINED_STATES = ("rejected", "rejected_via_patient_portal")
 
 # Every state that settles a consent: accepted or declined.

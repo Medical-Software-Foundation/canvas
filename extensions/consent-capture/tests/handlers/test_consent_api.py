@@ -2,6 +2,7 @@
 
 import base64
 import json
+from datetime import date
 from http import HTTPStatus
 from unittest.mock import MagicMock, call, patch
 
@@ -36,6 +37,13 @@ def _no_expiration_lookup():
     a consent that never expires."""
     with patch(f"{MODULE}.expiration_date_for", return_value="") as mock_exp:
         yield mock_exp
+
+
+@pytest.fixture(autouse=True)
+def _statuses():
+    """Recording returns every consent's status; tests that don't check it get none."""
+    with patch(f"{MODULE}.consent_statuses", return_value=[]) as mock_statuses:
+        yield mock_statuses
 
 # A minimal valid PDF (magic header) as base64, for the Written-document path.
 _PDF_BYTES = b"%PDF-1.4\n%%EOF\n"
@@ -2001,6 +2009,84 @@ class TestDecline:
         assert mock_pdf.mock_calls[0].kwargs["capacity_statement"] == ""
         assert mock_ccd.objects.create.mock_calls[0].kwargs["capacity_statement"] == ""
 
+    def test_decline_for_a_kept_red_reason_stays_due(self):
+        # keeps_due comes from this consent's status after the decline (the button's
+        # rule, across equivalents), with the decline counted as the newest.
+        kept = dict(REFUSED, keep_red=True)
+        unable = dict(UNABLE, keep_red=False)
+        options = {"codings": [kept, unable], "reasons": [kept, unable], "ineligible": None}
+        defn = _defn(required=True)
+        statuses = [{"code": "universal", "system": defn.system, "status": "declined", "keeps_due": True}]
+        keep = {("INTERNAL", "refused", "")}
+        with patch(f"{MODULE}.decline_keeps_due") as mock_due, patch(
+            f"{MODULE}.consent_statuses", return_value=statuses
+        ) as mock_statuses:
+            result, _, _, _ = self._run(
+                {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
+                 "reason_system": "INTERNAL", "reason_code": "refused", "reason_display": "Refused"}, options,
+                defn=defn,
+            )
+        assert result[0].content["ok"] is True
+        assert result[0].content["preview"]["keeps_due"] is True
+        assert mock_due.mock_calls == []  # answered from the statuses
+        assert result[0].content["consents"] == statuses
+        patient, pending, keep_red = mock_statuses.mock_calls[0].args
+        assert patient == "patient-1" and keep_red == keep  # the reasons already loaded
+        info = list(pending.values())[0]
+        assert info["status"] == "declined" and info["reason_key"] == ("INTERNAL", "refused", "")
+        assert info["effective_date"] == "2026-10-22"
+
+    def test_decline_falls_back_when_the_consent_is_not_listed(self):
+        kept = dict(REFUSED, keep_red=True)
+        options = {"codings": [kept], "reasons": [kept], "ineligible": None}
+        defn = _defn(required=True)
+        with patch(f"{MODULE}.decline_keeps_due", return_value=True) as mock_due:
+            result, _, _, _ = self._run(
+                {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
+                 "reason_system": "INTERNAL", "reason_code": "refused", "reason_display": "Refused"}, options,
+                defn=defn,
+            )
+        assert result[0].content["preview"]["keeps_due"] is True
+        assert mock_due.mock_calls == [
+            call("patient-1", defn, kept, date(2026, 10, 22), {("INTERNAL", "refused", "")})
+        ]
+
+    def test_decline_kept_red_settled_by_equivalent_clears(self):
+        # An accepted equivalent settles it, so the done screen matches the gray button.
+        kept = dict(REFUSED, keep_red=True)
+        options = {"codings": [], "reasons": [kept], "ineligible": None}
+        with patch(f"{MODULE}.decline_keeps_due", return_value=False):
+            result, _, _, _ = self._run(
+                {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
+                 "reason_system": "INTERNAL", "reason_code": "refused", "reason_display": "Refused"}, options,
+                defn=_defn(required=True),
+            )
+        assert result[0].content["preview"]["keeps_due"] is False
+
+    def test_decline_optional_consent_for_a_kept_red_reason_clears(self):
+        # Optional consents never keep the button red, so the done screen mustn't say so.
+        kept = dict(REFUSED, keep_red=True)
+        options = {"codings": [], "reasons": [kept], "ineligible": None}
+        result, _, _, _ = self._run(
+            {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
+             "reason_system": "INTERNAL", "reason_code": "refused", "reason_display": "Refused"}, options,
+            defn=_defn(required=False),
+        )
+        assert result[0].content["preview"]["keeps_due"] is False
+
+    def test_decline_for_an_unchecked_reason_clears(self):
+        options = {"codings": [], "reasons": [dict(UNABLE, keep_red=False)], "ineligible": None}
+        result, _, _, _ = self._run(
+            {"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22",
+             "reason_system": "INTERNAL", "reason_code": "unable_to_consent", "reason_display": "Unable to consent"},
+            options,
+        )
+        assert result[0].content["preview"]["keeps_due"] is False
+
+    def test_decline_without_reason_clears(self):
+        result, _, _, _ = self._run({"patient_id": "patient-1", "consent_code": "universal", "local_date": "2026-10-22"})
+        assert result[0].content["preview"]["keeps_due"] is False
+
     def test_reason_required_when_reasons_exist(self):
         options = {"codings": [], "reasons": [REFUSED, UNABLE], "ineligible": None}
         result, mock_pdf, _, _ = self._run({"patient_id": "patient-1", "consent_code": "universal"}, options)
@@ -2220,6 +2306,28 @@ class TestPracticeSettingsApi:
         # Only displayed codings are kept.
         assert mock_save_reasons.mock_calls == [call([{"system": "INTERNAL", "code": "refused", "display": "Refused"}])]
 
+    def test_post_saves_keep_red_reasons(self):
+        api = _admin({"keep_red_reasons": [
+            {"system": "INTERNAL", "code": "refused"}, {"system": "INTERNAL", "code": "ineligible"},
+            {"system": "X", "code": "nope"},
+        ]})
+        with patch.object(ConsentAdminApi, "_is_admin", return_value=True), patch(
+            f"{MODULE}.save_practice_settings", return_value=_SETTINGS
+        ), patch("consent_capture.service.rejection_codings", return_value=[REFUSED, INELIGIBLE]), patch(
+            f"{MODULE}.save_keep_red_reasons"
+        ) as mock_save:
+            api.update_practice_settings()
+        # Known codings only, and never Ineligible.
+        assert mock_save.mock_calls == [call([{"system": "INTERNAL", "code": "refused", "display": "Refused"}])]
+
+    def test_post_without_keep_red_reasons_leaves_them(self):
+        api = _admin({"accept_typed": True})
+        with patch.object(ConsentAdminApi, "_is_admin", return_value=True), patch(
+            f"{MODULE}.save_practice_settings", return_value=_SETTINGS
+        ), patch(f"{MODULE}.save_keep_red_reasons") as mock_save:
+            api.update_practice_settings()
+        assert mock_save.mock_calls == []
+
     def test_post_without_decline_reasons_leaves_them(self):
         api = _admin({"accept_typed": True})
         with patch.object(ConsentAdminApi, "_is_admin", return_value=True), patch(
@@ -2431,3 +2539,21 @@ class TestDeclineCodingError:
         a, b = self._counts(1, 1)
         with a, b:
             assert "consent's coding" in _decline_coding_error(_defn(code="", display=""), None)
+
+
+class TestRecordDate:
+    def test_parses_or_falls_back(self):
+        from consent_capture.handlers.consent_api import _record_date
+        assert _record_date("2026-12-09") == date(2026, 12, 9)
+        assert isinstance(_record_date("not a date"), date)
+        assert isinstance(_record_date(None), date)
+
+
+class TestStatusesAfterIsBestEffort:
+    def test_failure_sends_none(self):
+        from consent_capture.handlers.consent_api import _statuses_after
+        with patch(f"{MODULE}.consent_statuses", side_effect=RuntimeError("boom")), patch(
+            f"{MODULE}.log"
+        ) as mock_log:
+            assert _statuses_after("p1", {}) == []
+        assert "RuntimeError" in mock_log.error.mock_calls[0].args[0]

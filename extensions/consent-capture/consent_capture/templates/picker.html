@@ -28,10 +28,17 @@
     /* Every screen fits the window: header and footer stay put, only the middle scrolls. */
     .view { display: none; }
     .view.active { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-    /* Under 900px wide (an iPad held upright) Canvas shows the window full screen and
-       adds its own back-arrow bar above it (4vh plus padding), which pushes the bottom
-       of the window off screen. Leave that much room so the footer stays visible. */
-    @media (max-width: 899px) { .view.active { height: calc(100% - 4vh - 16px); } }
+    /* While the signer has the device the window fills the screen: an opaque frosted
+       background hides the chart, and the screen sits on a big card in the middle. */
+    body.patient-mode { background: linear-gradient(150deg, #dcecf1 0%, #eef3f7 45%, #e3e9f2 100%); }
+    body.patient-mode .view.active {
+      width: min(1100px, calc(100% - 64px)); height: calc(100% - 64px); margin: 32px auto;
+      border-radius: 18px; overflow: hidden; background: var(--tint);
+      box-shadow: 0 18px 60px rgba(13,32,60,.20), 0 2px 10px rgba(13,32,60,.08);
+    }
+    @media (max-width: 700px), (max-height: 560px) {
+      body.patient-mode .view.active { width: calc(100% - 24px); height: calc(100% - 24px); margin: 12px auto; border-radius: 14px; }
+    }
     .pad { width: 100%; max-width: 700px; margin: 0 auto; padding: 0 32px; }
     .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; background: var(--tint); padding: 14px 0 20px; -webkit-overflow-scrolling: touch; }
     .hidden { display: none !important; }
@@ -54,6 +61,16 @@
     .iconbtn:focus-visible, .iconx:focus-visible { outline: 2px solid var(--teal-light); outline-offset: 2px; }
     .iconbtn svg { width: 18px; height: 18px; display: block; }
     .iconx svg { width: 20px; height: 20px; display: block; }
+    /* The X on every screen: beside the title where there is one, otherwise pinned top right. */
+    .view { position: relative; }
+    .titlerow > .viewx { align-self: flex-start; }
+    .viewx.pinned { position: absolute; top: 10px; right: 12px; z-index: 5; }
+    /* Close confirmation */
+    .cfm { position: fixed; inset: 0; z-index: 50; background: rgba(13,32,60,.45); display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .cfm-box { width: 100%; max-width: 380px; background: #fff; border-radius: 12px; box-shadow: 0 8px 28px rgba(13,32,60,.25); padding: 20px; }
+    .cfm-box h2 { font-size: 16px; font-weight: 600; color: var(--navy); margin: 0 0 6px; }
+    .cfm-box p { font-size: 13.5px; line-height: 1.5; color: var(--body); margin: 0 0 16px; }
+    .cfm-row { display: flex; justify-content: flex-end; gap: 8px; }
     .gearwrap { position: relative; display: inline-flex; }
     .gear-tip { position: absolute; top: calc(100% + 9px); right: 0; background: var(--navy); color: #fff; font-size: 12.5px; font-weight: 600; line-height: 1;
       padding: 9px 12px; border-radius: 8px; white-space: nowrap; display: inline-flex; align-items: center; gap: 7px; opacity: 0; pointer-events: none; transform: translateY(-3px); transition: opacity .12s ease, transform .12s ease; z-index: 30; }
@@ -270,11 +287,23 @@
     /* ---------- Several consents: shared step ---------- */
     .bcard { padding: 12px 18px; margin-bottom: 8px; }
     .bcard .field + .field { margin-top: 14px; }
-    /* One fixed column per method, the same on every row, so Verbal sits under Verbal. */
-    .mrow { display: grid; align-items: center; column-gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--divider); }
+    /* Each consent: its name, then its methods packed from the left. A Written consent
+       that can be signed on the device adds a second line: signature or photo/upload. */
+    .mrow { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--divider); }
     .mrow:last-child { border-bottom: 0; }
     .mrow .mname { min-width: 0; font-size: 14px; font-weight: 600; color: var(--navy); }
-    .mrow .mnone { font-size: 12px; color: var(--secondary); grid-column: 2 / -1; justify-self: end; }
+    .mrow .mnone, .mrow .mnote { font-size: 12px; color: var(--secondary); }
+    .mopts, .msub { display: flex; flex-wrap: wrap; column-gap: 22px; }
+    .msub { padding-left: 25px; }
+    .msub .mnote { min-height: 26px; display: inline-flex; align-items: center; }
+    /* Sign on device | Camera or upload under Written. Copied from .schedule-mode-toggle and
+       .mode-btn in provider_availability static/css/theme.css:206-208 (its --field, --line,
+       --muted, --accent, --soft are this page's --field, --border, --secondary, --teal, --teal-wash). */
+    .msub { margin-top: 4px; }
+    .wtoggle { display: inline-flex; background: var(--field); border: 1.5px solid var(--border); border-radius: 9px; padding: 3px; }
+    .wtoggle button { border: 0; background: none; padding: 5px 14px; font: inherit; font-size: 13px; color: var(--secondary); border-radius: 7px; cursor: pointer; flex: none; }
+    .wtoggle button.active { background: var(--teal-wash); color: var(--teal); font-weight: 700; }
+    .wtoggle button:focus-visible { outline: 2px solid var(--teal-light); outline-offset: 1px; }
     .bq-name { font-size: 13px; font-weight: 600; color: var(--navy); margin: 12px 0 6px; }
 
     /* ---------- Hand-off and hand-back ---------- */
@@ -439,16 +468,16 @@
     .vmsg { position: absolute; inset: 10px; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--secondary); font-size: 14px; padding: 24px; }
     .vmsg:empty { display: none; }
     #viewerView .scroll .pad { height: 100%; }
-    /* Phones and upright tablets: Canvas sizes the window to the full screen height
-       there, so browser bars (Safari's tab bar, Chrome's bottom toolbar) cover its
-       bottom edge. The whole screen scrolls instead, and the buttons follow the
-       content, with room below them to scroll clear of the bars. */
-    @media (max-width: 899px) {
-      .view.active { overflow-y: auto; -webkit-overflow-scrolling: touch; box-sizing: border-box; padding-bottom: 120px; background: var(--tint); }
-      .view.active > .scroll, .view.active > .signscroll { flex: none; min-height: 0; overflow: visible; }
-      .view.active > .footer, .view.active > .startbar { background: transparent; border-top: 0; }
-      #viewerView.active > .scroll { height: 60vh; }
-    }
+    /* Phones and upright tablets (a screen under 900px wide, set by __applyModalSize):
+       Canvas sizes the window to the full screen height there, so browser bars
+       (Safari's tab bar, Chrome's bottom toolbar) cover its bottom edge. The whole
+       screen scrolls instead, and the buttons follow the content, with room below them
+       to scroll clear of the bars. Keyed on the screen, not this frame's width, since
+       the 720px staff window on a computer is narrower than 900px too. */
+    body.narrow .view.active { overflow-y: auto; -webkit-overflow-scrolling: touch; box-sizing: border-box; padding-bottom: 120px; background: var(--tint); }
+    body.narrow .view.active > .scroll, body.narrow .view.active > .signscroll { flex: none; min-height: 0; overflow: visible; }
+    body.narrow .view.active > .footer, body.narrow .view.active > .startbar { background: transparent; border-top: 0; }
+    body.narrow #viewerView.active > .scroll { height: 60vh; }
 
     @media (max-width: 600px) {
       .pad { padding: 0 20px; }
@@ -493,6 +522,19 @@
       window.__consentPort = e.ports[0];
       try { window.__consentPort.start(); } catch (x) {}
       if (typeof window.__applyModalSize === 'function') window.__applyModalSize();
+    });
+    // The window can't be dismissed, so if the main script stops before it finishes,
+    // its X still closes it.
+    window.__pickerReady = false;
+    window.addEventListener('load', function () {
+      if (window.__pickerReady) return;
+      var x = document.getElementById('hubX');
+      if (!x) return;
+      x.addEventListener('click', function () {
+        var p = window.__consentPort;
+        if (p) { try { p.postMessage({ type: 'CLOSE_MODAL' }); return; } catch (e) {} }
+        try { window.parent.postMessage({ type: 'CLOSE_MODAL' }, '*'); } catch (e) {}
+      });
     });
   </script>
 </head>
@@ -541,7 +583,7 @@
   <div class="view" id="capView">
     <div class="topbar"><div class="pad">
       <div class="titlerow"><h1 id="capTitle">Consent</h1></div>
-      <div class="stepper">
+      <div class="stepper" id="capStepper">
         <div class="step done"><span class="num">&#10003;</span><span class="lbl">Review</span></div><span class="step-line done"></span>
         <div class="step done"><span class="num">&#10003;</span><span class="lbl">Finalize</span></div><span class="step-line done"></span>
         <div class="step active"><span class="num">3</span><span class="lbl">Document</span></div>
@@ -786,6 +828,18 @@
     </div></div></div>
   </div>
 
+  <!-- Close confirmation -->
+  <div class="cfm hidden" id="cfm" role="dialog" aria-modal="true" aria-labelledby="cfmTitle">
+    <div class="cfm-box">
+      <h2 id="cfmTitle">Close without recording?</h2>
+      <p id="cfmText">Answers, pages, and signatures entered here are not saved.</p>
+      <div class="cfm-row">
+        <button type="button" class="btn ghost" id="cfmKeep">Keep working</button>
+        <button type="button" class="btn primary" id="cfmClose">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Capture libraries (declared in url_permissions: cdn.jsdelivr.net) -->
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/cropperjs@1.6.2/dist/cropper.min.js"></script>
@@ -824,31 +878,50 @@
       var a = s.availWidth || s.width || window.innerWidth || 1024;
       var b = s.availHeight || s.height || window.innerHeight || 768;
       var longSide = Math.max(a, b), shortSide = Math.min(a, b);
+      // The device's orientation, not this frame's: a 720px-wide window is a portrait
+      // frame even on a landscape iPad.
       var landscape = false;
-      try { landscape = !!(window.matchMedia && window.matchMedia('(orientation: landscape)').matches); } catch (e) {}
+      var ot = s.orientation && s.orientation.type;
+      if (ot) landscape = ot.indexOf('landscape') === 0;
+      else if (typeof window.orientation === 'number') landscape = Math.abs(window.orientation) === 90;
+      else landscape = a >= b;
       var screenW = landscape ? longSide : shortSide;
       var screenH = landscape ? shortSide : longSide;
       var w = Math.min(window.__wantW || 720, screenW - 40, Math.round(screenW * 0.96));
       var h = Math.min(window.__wantH || 820, screenH - 140, Math.round(screenH * 0.82));
-      // The window fills the screen the whole time it's open, so the chart behind it
-      // isn't visible while the signer has the device and a tap outside can't close
-      // it. The pixel size goes first: Canvas releases before September 2026 ignore a
-      // size with a unit and keep it.
+      // Canvas shows the window full screen when the browser window is under 900px
+      // wide, which on an iPad in Split View or a narrowed desktop window happens on a
+      // wide screen too. The window has no sandbox, so it can read the browser window
+      // Canvas measures; the screen width stands in if it ever can't.
+      var narrow = screenW < 900;
+      try { if (window.top && window.top.innerWidth) narrow = window.top.innerWidth < 900; } catch (e) {}
+      if (document.body) document.body.classList.toggle('narrow', narrow);
       var p = window.__consentPort;
-      if (p) {
-        try { p.postMessage({ type: 'RESIZE', width: w, height: h }); } catch (e) {}
-        // dvh is the height actually visible: on iPad Safari, 100vh includes the space
-        // under an open tab bar, which pushed the footer buttons off the bottom.
-        // 100vh first for browsers that don't know dvh (Safari before 15.4), which keep it.
-        try { p.postMessage({ type: 'RESIZE', width: '100vw', height: '100vh' }); } catch (e) {}
-        try { p.postMessage({ type: 'RESIZE', width: '100vw', height: '100dvh' }); } catch (e) {}
-      }
+      if (!p) return;
+      // Staff screens use the normal window size. The modal is not dismissible, so a tap
+      // outside it never closes it at any step.
+      try { p.postMessage({ type: 'RESIZE', width: w, height: h }); } catch (e) {}
+      if (!window.__patientMode) return;
+      // While the signer has the device, the window fills the screen and its own frosted
+      // background hides the chart; the content sits on a big card in the middle.
+      // The pixel size above goes first: Canvas releases before September 2026 ignore a
+      // size with a unit and keep it.
+      // dvh is the height actually visible: on iPad Safari, 100vh includes the space
+      // under an open tab bar, which pushed the footer buttons off the bottom.
+      // 100vh first for browsers that don't know dvh (Safari before 15.4), which keep it.
+      try { p.postMessage({ type: 'RESIZE', width: '100vw', height: '100vh' }); } catch (e) {}
+      try { p.postMessage({ type: 'RESIZE', width: '100vw', height: '100dvh' }); } catch (e) {}
     };
+    // Screens the signer sees while holding the device.
+    var PATIENT_VIEWS = { bhandoff: true, bsign: true, bhandback: true };
+    window.__patientMode = false;
     function resizeModal(w, h) { window.__wantW = w; window.__wantH = h; window.__applyModalSize(); }
     window.addEventListener('resize', function () { window.__applyModalSize(); });
     window.addEventListener('orientationchange', function () { setTimeout(function () { window.__applyModalSize(); }, 150); });
     function show(key) {
       for (var k in views) $(views[k]).classList.toggle('active', k === key);
+      window.__patientMode = !!PATIENT_VIEWS[key];
+      document.body.classList.toggle('patient-mode', window.__patientMode);
       resizeModal(720, 820);
       scrollTop();
     }
@@ -918,13 +991,21 @@
       doc: '<svg viewBox="0 0 14 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1H8l5 5v7.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 1 13.5z"/><path d="M8 1v5h5"/></svg>'
     };
     function methodsFor(c) { return (c.method_options && c.method_options.length) ? c.method_options : METHOD_OPTIONS; }
-    // The methods a consent can use in "several at once": Written only when it can be
-    // signed on this device (the camera and upload stay on the single-consent flow).
+    // The methods a consent offers in "several at once". A Written consent is either
+    // signed on this device (method 'Written', when the consent allows it) or a signed
+    // form added as a photo or upload (WRITTEN_DOC). Both record as Written.
+    var WRITTEN_DOC = 'Written:document';
     function batchMethods(c) {
       if (!c.method_enabled) return [''];
-      return methodsFor(c).filter(function (m) { return m !== 'Written' || deviceSigningFor(c); });
+      return methodsFor(c);
     }
-    // A declined consent stays in the list so it can be asked again; it doesn't turn the button red.
+    // Written defaults to signing on the device when the consent allows it.
+    function writtenFor(c) { return deviceSigningFor(c) ? 'Written' : WRITTEN_DOC; }
+    function isWritten(m) { return m === 'Written' || m === WRITTEN_DOC; }
+    function isDocItem(it) { return it.method === WRITTEN_DOC; }
+    function realMethod(m) { return m === WRITTEN_DOC ? 'Written' : m; }
+    // A declined consent stays in the list so it can be asked again. A required one keeps the
+    // button red when the practice keeps its reason red (keeps_due; see is_required_and_due).
     function needsAction(c) { return c.active !== false && c.status !== 'on_file'; }
 
     function renderHub() {
@@ -969,7 +1050,6 @@
         var row = el('div', 'crow click'); row.setAttribute('role', 'button'); row.tabIndex = 0;
         var cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'pick'; cb.setAttribute('data-idx', String(i));
         cb.setAttribute('aria-label', 'Select ' + c.display);
-        if (!batchMethods(c).length) { cb.disabled = true; cb.title = 'Select the consent name to record it with a signed form.'; }
         cb.checked = !!PICKED[i] && !cb.disabled;
         cb.addEventListener('click', function (e) { e.stopPropagation(); });
         cb.addEventListener('change', function () { if (cb.checked) PICKED[i] = true; else delete PICKED[i]; syncPicks(); });
@@ -984,8 +1064,14 @@
         row.addEventListener('keydown', function (e) { if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); startWizard(i); } });
         return row;
       }
-      // Section counts are what's still outstanding; declined consents are listed but not counted.
-      function outstanding(list) { return list.filter(function (i) { return CONSENTS[i].status !== 'declined'; }).length; }
+      // Section counts are what's still outstanding, matching the red button: a declined required
+      // consent counts when its reason is kept red; other declines are listed but not counted.
+      function outstanding(list) {
+        return list.filter(function (i) {
+          var c = CONSENTS[i];
+          return c.status !== 'declined' || (c.required && c.keeps_due);
+        }).length;
+      }
       if (due.length) { var b1 = group('req', 'Required', outstanding(due), due); due.forEach(function (i) { b1.appendChild(actionRow(i, 'need', 'Needed')); }); }
       if (available.length) { var b2 = group('opt', 'Optional', outstanding(available), available); available.forEach(function (i) { b2.appendChild(actionRow(i, 'opt', 'Optional')); }); }
       if (RECORDS.length) {
@@ -1063,6 +1149,7 @@
     function startWizard(index) {
       var c = CONSENTS[index];
       var methods = methodsFor(c);
+      CAP_ITEM = null;
       W = { consent: c, index: index, steps: ['review', 'confirm'], idx: 0, answers: {}, methods: methods,
             method: (c.method_enabled ? (methods[0] || '') : ''),
             who: 'patient', repName: '', repRel: '', date: localDateISO(), capacity: 'yes' };
@@ -1252,7 +1339,7 @@
       if (documentBase64) payload.document_pdf = documentBase64;
       postJSON(COLLECT_URL, payload).then(function (data) {
         ui.primary.disabled = false; ui.back.disabled = false; ui.primary.textContent = lbl;
-        if (data && data.ok) { stopCamera(); releaseCapture(CAP); afterRecorded(W.index, data.preview || {}, false); showReceipt(RECORDS[0]); }
+        if (data && data.ok) { stopCamera(); releaseCapture(CAP); afterRecorded(W.index, data.preview || {}, false, data.consents); showReceipt(RECORDS[0]); }
         else ui.setMsg((data && data.error) || 'Could not record consent.', true);
       }).catch(function () { ui.primary.disabled = false; ui.back.disabled = false; ui.primary.textContent = lbl; ui.setMsg('Could not reach the server. Please try again.', true); });
     }
@@ -1274,10 +1361,23 @@
     }
     // Reflect a just-recorded consent in the list and On file without a reload.
     // Canvas keeps one consent per coding, so a new recording replaces the old row.
-    function afterRecorded(index, pv, declined) {
+    // Every consent's status after a recording, from the server: one consent's decline
+    // or acceptance can settle or reopen an equivalent, so the Required count and
+    // tags match the chart button.
+    var STATUS_KEYS = ['status', 'on_file', 'reason', 'ineligible', 'keeps_due', 'effective_date', 'expiration_date'];
+    function applyStatuses(list) {
+      (list || []).forEach(function (st) {
+        CONSENTS.forEach(function (c) {
+          if (c.code !== st.code || (c.system || '') !== (st.system || '')) return;
+          STATUS_KEYS.forEach(function (k) { if (k in st) c[k] = st[k]; });
+        });
+      });
+    }
+    function afterRecorded(index, pv, declined, statuses) {
       var c = CONSENTS[index];
       c.status = declined ? 'declined' : 'on_file'; c.on_file = !declined;
       c.reason = declined ? (pv.reason || '') : ''; c.ineligible = !!(declined && pv.ineligible);
+      c.keeps_due = !!(declined && pv.keeps_due);
       delete PICKED[index];
       RECORDS = RECORDS.filter(function (x) { return !(x.code === c.code && (x.system || '') === (c.system || '')); });
       RECORDS.unshift({
@@ -1286,8 +1386,10 @@
         effective_date: pv.date || localDateISO(), expiration_date: pv.expiration_date || '',
         obtained_by: pv.collected_by || '', method: pv.method || '', consented_by: pv.consented_by || '',
         capacity_statement: pv.capacity_statement || '', pages: pv.pages || 0, signature: pv.signature || '',
-        reason: declined ? (pv.reason || '') : '', ineligible: !!(declined && pv.ineligible)
+        reason: declined ? (pv.reason || '') : '', ineligible: !!(declined && pv.ineligible),
+        keeps_due: !!(declined && pv.keeps_due)
       });
+      applyStatuses(statuses);
     }
     function showReceipt(rec) {
       renderDoneReceipt(rec);
@@ -1357,7 +1459,10 @@
       if (D.outcome === 'declined') {
         if (DECLINE.reasons.length) {
           var rf = el('div', 'field'); rf.appendChild(el('span', 'lab', 'Reason'));
-          radioGroup(rf, DECLINE.reasons.map(function (r) { return [reasonKey(r), r.display]; }), D.reason, function (v) { D.reason = v; validateOutcome(); });
+          // The note below follows the reason, so a new reason rewrites just the note.
+          radioGroup(rf, DECLINE.reasons.map(function (r) { return [reasonKey(r), r.display]; }), D.reason, function (v) {
+            D.reason = v; fillDeclineNote(nt, D, c); validateOutcome();
+          });
           card.appendChild(rf);
         }
         if (c.obtained_by_enabled) {
@@ -1378,12 +1483,30 @@
       di.addEventListener('change', function () { D.date = di.value || localDateISO(); }); df.appendChild(di); card.appendChild(df);
       body.appendChild(card);
       var note = el('div', 'note'); note.style.marginTop = '6px'; note.appendChild(el('span', 'i', 'i'));
-      note.appendChild(el('span', null, D.outcome === 'declined'
-        ? "Recorded as declined on the patient's chart. It counts as answered, so it clears the red Consents button and the banner. It can be recorded later if the patient changes their mind."
-        : "Recorded on the patient's chart with the reason Ineligible. It counts as answered, so it clears the red Consents button and the banner."));
+      var nt = el('span');
+      fillDeclineNote(nt, D, c);
+      note.appendChild(nt);
       body.appendChild(note);
       $('nextBtn').textContent = D.outcome === 'declined' ? 'Record Decline' : 'Record Ineligible';
       validateOutcome();
+    }
+    // The note under the decline step: what recording this outcome does to the button.
+    function fillDeclineNote(nt, D, c) {
+      nt.textContent = '';
+      // A guess from the reason: a newer decline on an equivalent consent can decide it
+      // otherwise, and the receipt after recording says which.
+      var keepRed = D.outcome === 'declined' && c.required && !!(reasonByKey(D.reason) || {}).keep_red;
+      if (keepRed) {
+        nt.appendChild(document.createTextNode("Recorded as declined on the patient's chart. The "));
+        nt.appendChild(el('b', null, 'Consents'));
+        nt.appendChild(document.createTextNode(' button stays red and the banner stays on the chart until consent is recorded.'));
+      } else if (D.outcome === 'declined') {
+        nt.appendChild(document.createTextNode("Recorded as declined on the patient's chart. It can be recorded later if the patient changes their mind."));
+      } else {
+        nt.appendChild(document.createTextNode("Recorded on the patient's chart with the reason Ineligible. It counts as answered, so it clears the red "));
+        nt.appendChild(el('b', null, 'Consents'));
+        nt.appendChild(document.createTextNode(' button and the banner.'));
+      }
     }
     function validateOutcome() {
       var D = W.decline;
@@ -1406,7 +1529,7 @@
       };
       postJSON(DECLINE_URL, payload).then(function (data) {
         $('nextBtn').disabled = false; $('backBtn').disabled = false; $('nextBtn').textContent = lbl;
-        if (data && data.ok) { afterRecorded(W.index, data.preview || {}, true); showReceipt(RECORDS[0]); }
+        if (data && data.ok) { afterRecorded(W.index, data.preview || {}, true, data.consents); showReceipt(RECORDS[0]); }
         else setMsg((data && data.error) || 'Could not record this.', true);
       }).catch(function () { $('nextBtn').disabled = false; $('backBtn').disabled = false; $('nextBtn').textContent = lbl; setMsg('Could not reach the server. Please try again.', true); });
     }
@@ -1424,8 +1547,11 @@
     function openCapture() {
       releaseCapture(CAP);
       CAP = { pages: [], cropper: null, stream: null, queue: [], current: null, tab: 'camera' };
-      capSetMsg(''); $('capTitle').textContent = W.consent.display;
-      var signable = deviceSigningFor(W.consent);
+      var c = CAP_ITEM ? CAP_ITEM.c : W.consent;
+      capSetMsg(''); $('capTitle').textContent = c.display;
+      $('capStepper').classList.toggle('hidden', !!CAP_ITEM);
+      // Adding a document to one of several consents: camera and upload only.
+      var signable = !CAP_ITEM && deviceSigningFor(c);
       $('tabSign').classList.toggle('hidden', !signable);
       renderPages(); show('cap');
       // Open on Sign on this device when it is available.
@@ -1446,7 +1572,10 @@
       }
       set(M, '', null);
       if (name === 'camera') {
-        set(L, 'Back', function () { stopCamera(); if (CAP.cropper) { CAP.cropper.destroy(); CAP.cropper = null; } show('wiz'); });
+        set(L, 'Back', function () {
+          stopCamera(); if (CAP.cropper) { CAP.cropper.destroy(); CAP.cropper = null; }
+          if (CAP_ITEM) { CAP_ITEM = null; renderStatus(); show('bstatus'); } else show('wiz');
+        });
         // The page strip opens the page list, so the footer only needs Continue for signing.
         set(R, CAP.tab === 'sign' ? 'Continue' : '', startSingleSigning);
         renderStrip();
@@ -1456,7 +1585,7 @@
         set(L, 'Retake', cropRetake); set(M, 'Add Another', cropAddAnother); set(R, 'Continue', cropContinue);
       } else {
         set(L, 'Add Another Page', function () { selectTab('camera'); capStep('camera'); });
-        set(R, 'Record Consent', doRecord);
+        set(R, CAP_ITEM ? 'Attach Document' : 'Record Consent', CAP_ITEM ? attachDoc : doRecord);
       }
     }
     function selectTab(which) {
@@ -1783,6 +1912,24 @@
         postConsent(b64, { primary: rec, back: back, setMsg: capSetMsg });
       }).catch(function () { rec.disabled = false; back.disabled = false; capSetMsg('Could not prepare the document. Please try again.', true); });
     }
+    // One of several consents: keep the assembled PDF on the consent and go back to
+    // Review. It is sent with the rest when staff select Record Consents.
+    var CAP_ITEM = null;
+    function openBatchCapture(it) { CAP_ITEM = it; openCapture(); }
+    function attachDoc() {
+      if (!CAP.pages.length || !CAP_ITEM) return;
+      var it = CAP_ITEM, rec = $('capRight'), back = $('capLeft');
+      stopCamera();
+      rec.disabled = true; back.disabled = true; capSetMsg('Preparing document…');
+      buildPdf().then(function (b64) {
+        it.doc = b64;
+        it.docPages = CAP.pages.reduce(function (n, pg) { return n + (pg.pageCount || 1); }, 0);
+        it.status = 'ready'; it.error = '';
+        releaseCapture(CAP);
+        CAP = { pages: [], cropper: null, stream: null, queue: [], current: null, tab: 'camera' };
+        CAP_ITEM = null; renderStatus(); show('bstatus');
+      }).catch(function () { rec.disabled = false; back.disabled = false; capSetMsg('Could not prepare the document. Please try again.', true); });
+    }
     $('tabUpload').addEventListener('click', function () { selectTab('upload'); });
     $('tabCamera').addEventListener('click', function () { selectTab('camera'); });
     $('tabSign').addEventListener('click', function () { selectTab('sign'); });
@@ -1817,8 +1964,16 @@
     /* Shared step (several consents) */
     $('startBatch').addEventListener('click', function () {
       var idxs = pickedIdx(); if (!idxs.length) return;
+      // One consent selected opens the same flow as selecting its name.
+      if (idxs.length === 1) { startWizard(idxs[0]); return; }
       S = { single: false, who: 'patient', repName: '', repRel: '', capacity: 'yes', date: localDateISO(), lastSig: null,
-            items: idxs.map(function (i) { var c = CONSENTS[i], m = batchMethods(c); return newItem(i, m.indexOf('Written') !== -1 ? 'Written' : m[0]); }) };
+            items: idxs.map(function (i) {
+              // Written (signed here) when the consent can be signed on the device;
+              // otherwise its first other method, so a paper form is a deliberate choice.
+              var c = CONSENTS[i], m = batchMethods(c), hasW = m.indexOf('Written') !== -1;
+              var other = m.filter(function (x) { return x !== 'Written'; });
+              return newItem(i, hasW && deviceSigningFor(c) ? 'Written' : (other.length ? other[0] : writtenFor(c)));
+            }) };
       renderSetup(); show('bsetup');
     });
     function setupAsks() {
@@ -1830,24 +1985,40 @@
       $('bsetupTitle').textContent = plural(S.items.length, 'consent');
       setMsgIn('bsetupMsg', '');
       var box = $('bMethods'); box.innerHTML = '';
-      // The methods any selected consent offers, in the standard order: one column each.
-      var cols = METHOD_OPTIONS.filter(function (m) {
-        return S.items.some(function (it) { return it.c.method_enabled && batchMethods(it.c).indexOf(m) !== -1; });
-      });
-      var WIDTH = { Verbal: 84, Electronic: 106, Written: 88, Other: 72 };
-      var template = 'minmax(0,1fr) ' + cols.map(function (m) { return (WIDTH[m] || 100) + 'px'; }).join(' ');
+      function radio(host, name, value, label, checked, onChange) {
+        var lab = el('label', 'radio'); var r = document.createElement('input'); r.type = 'radio'; r.name = name; r.value = value;
+        r.checked = checked; r.addEventListener('change', onChange);
+        lab.appendChild(r); lab.appendChild(document.createTextNode(label)); host.appendChild(lab);
+      }
       S.items.forEach(function (it, k) {
-        var row = el('div', 'mrow'); row.style.gridTemplateColumns = template;
+        var row = el('div', 'mrow');
         row.appendChild(el('span', 'mname', it.c.display));
-        var opts = batchMethods(it.c);
         if (!it.c.method_enabled) { row.appendChild(el('span', 'mnone', 'No method asked')); box.appendChild(row); return; }
-        cols.forEach(function (m) {
-          if (opts.indexOf(m) === -1) { row.appendChild(el('span')); return; }
-          var lab = el('label', 'radio'); var r = document.createElement('input'); r.type = 'radio'; r.name = 'bm' + k; r.value = m;
-          r.checked = m === it.method;
-          r.addEventListener('change', function () { it.method = m; renderSetupQuestions(); syncSetup(); });
-          lab.appendChild(r); lab.appendChild(document.createTextNode(m)); row.appendChild(lab);
+        var opts = el('div', 'mopts'), sub = el('div', 'msub');
+        // Written, on the line below: Sign on device (default) | Camera or upload when the consent
+        // can be signed on the device; otherwise a note that the form is added later.
+        function renderSub() {
+          sub.innerHTML = '';
+          var written = isWritten(it.method);
+          sub.classList.toggle('hidden', !written);
+          if (!written) return;
+          if (!deviceSigningFor(it.c)) { sub.appendChild(el('span', 'mnote', 'Add the signed form on Review consents.')); return; }
+          var tg = el('div', 'wtoggle'); tg.setAttribute('role', 'group'); tg.setAttribute('aria-label', 'How ' + it.c.display + ' is signed');
+          [['Written', 'Sign on device'], [WRITTEN_DOC, 'Camera or upload']].forEach(function (o) {
+            var b = el('button', it.method === o[0] ? 'active' : '', o[1]); b.type = 'button';
+            b.setAttribute('aria-pressed', String(it.method === o[0]));
+            b.addEventListener('click', function () { it.method = o[0]; it.writtenChoice = o[0]; dropDocIfMoved(it); renderSub(); syncSetup(); });
+            tg.appendChild(b);
+          });
+          sub.appendChild(tg);
+        }
+        batchMethods(it.c).forEach(function (m) {
+          radio(opts, 'bm' + k, m, m, realMethod(it.method) === m, function () {
+            it.method = m === 'Written' ? (deviceSigningFor(it.c) ? (it.writtenChoice || 'Written') : WRITTEN_DOC) : m;
+            dropDocIfMoved(it); renderSub(); renderSetupQuestions(); syncSetup();
+          });
         });
+        row.appendChild(opts); row.appendChild(sub); renderSub();
         box.appendChild(row);
       });
       var shared = $('bShared'); shared.innerHTML = '';
@@ -1860,7 +2031,7 @@
       var host = $('bQuestions'); host.innerHTML = '';
       S.items.forEach(function (it) {
         var qs = it.c.questions || [];
-        if (it.method === 'Written' || !qs.length) return;
+        if (isWritten(it.method) || !qs.length) return;
         host.appendChild(el('div', 'bq-name', it.c.display));
         renderQuestions(host, qs, it.answers, syncSetup);
       });
@@ -1871,7 +2042,7 @@
       if (asks.capacity && S.capacity !== 'yes') return 'Please confirm the capacity attestation.';
       for (var i = 0; i < S.items.length; i++) {
         var it = S.items[i];
-        if (it.method !== 'Written' && !answersValid(it.c.questions || [], it.answers)) return 'Please complete the required questions.';
+        if (!isWritten(it.method) && !answersValid(it.c.questions || [], it.answers)) return 'Please complete the required questions.';
       }
       return '';
     }
@@ -1882,10 +2053,16 @@
       prepareSigning();
     });
     function toSign() { return S.items.filter(function (it) { return it.method === 'Written'; }); }
+    // A signed form belongs to camera-or-upload; changing the method away drops it.
+    function dropDocIfMoved(it) { if (!isDocItem(it)) { it.doc = null; it.docPages = 0; } }
     function prepareSigning() {
       S.lastSig = null;
       S.items.forEach(function (it) {
-        it.status = it.method === 'Written' ? 'pending' : 'ready';
+        // A signed form already added for a camera-or-upload consent is kept when staff
+        // go back and continue again; only a change of method drops it.
+        var keepDoc = isDocItem(it) && !!it.doc;
+        it.status = keepDoc ? 'ready' : isWritten(it.method) ? 'pending' : 'ready';
+        if (!keepDoc) { it.doc = null; it.docPages = 0; }
         it.sig = null; it.entered = ''; it.reused = false; it.reconfirmed = false; it.nameKept = false; it.reconfirm = false; it.error = ''; it.recorded = false;
       });
       var list = toSign();
@@ -2288,6 +2465,7 @@
     function statusPill(it) {
       if (it.recorded) return it.status === 'declined' ? ['declined', 'Declined'] : ['onfile', 'Recorded'];
       if (isMismatch(it)) return ['expired', 'Name doesn’t match'];
+      if (isDocItem(it) && it.status !== 'declined') return it.doc ? ['ready', 'Document added'] : ['need', 'No document'];
       return {
         signed: ['onfile', 'Signed'], ready: ['ready', it.method || 'Ready'], skipped: ['need', 'Not signed'],
         pending: ['need', 'Not signed'], declined: ['declined', 'Declined']
@@ -2295,6 +2473,7 @@
     }
     function rowSub(it) {
       if (it.status === 'declined') return 'Patient declined';
+      if (isDocItem(it)) return it.doc ? 'Written, signed form (' + plural(it.docPages || 1, 'page') + ')' : 'Written, add the signed form';
       if (it.status === 'ready') return it.method || 'Recorded without a method';
       if (isMismatch(it)) return (it.typed ? 'Typed name "' : 'Printed name "') + it.entered + '"; person giving consent is ' + signerName();
       var sub = 'Written' + (it.status === 'signed' ? ', ' + (SIGNED_WITH[it.signedWith] || 'Signed on this device').replace(/^S/, 's') : '');
@@ -2336,10 +2515,12 @@
         function act(label, cls, fn) { var b = el('button', 'btn ' + cls, label); b.type = 'button'; b.addEventListener('click', fn); acts.appendChild(b); }
         if (!it.recorded) {
           if (isOpen(it) || mismatch) {
-            act(mismatch ? 'Sign again' : 'Sign now', 'outline', function () { it.method = 'Written'; it.reconfirm = false; startSigning([k]); });
+            if (isDocItem(it)) act('Add document', 'outline', function () { openBatchCapture(it); });
+            else act(mismatch ? 'Sign again' : 'Sign now', 'outline', function () { it.method = 'Written'; it.reconfirm = false; startSigning([k]); });
             act('Decline', 'ghost', function () { it.status = 'declined'; it.sig = null; it.error = ''; renderStatus(); });
           }
-          if (it.status === 'declined') act('Undo', 'ghost', function () { it.status = it.method === 'Written' ? 'skipped' : 'ready'; renderStatus(); });
+          if (isDocItem(it) && it.status === 'ready') act('Replace document', 'ghost', function () { openBatchCapture(it); });
+          if (it.status === 'declined') act('Undo', 'ghost', function () { it.status = isDocItem(it) ? (it.doc ? 'ready' : 'pending') : it.method === 'Written' ? 'skipped' : 'ready'; renderStatus(); });
         }
         row.appendChild(acts);
         // A decline asks for its reason here: the practice's reasons, plus Ineligible
@@ -2364,7 +2545,7 @@
       rec.disabled = finished === 0 || mm > 0 || noReason > 0;
       if (mm) setMsgIn('bStatusMsg', 'Choose an option for the names that don’t match before recording.', 'warn');
       else if (noReason) setMsgIn('bStatusMsg', 'Select a reason for each declined consent.', 'warn');
-      else if (open) setMsgIn('bStatusMsg', (open === 1 ? '1 consent is' : open + ' consents are') + ' not signed and will stay Needed.');
+      else if (open) setMsgIn('bStatusMsg', (open === 1 ? '1 consent is' : open + ' consents are') + ' not complete and will stay Needed.');
       else setMsgIn('bStatusMsg', '');
     }
     $('bStatusBack').addEventListener('click', backToStart);
@@ -2406,7 +2587,7 @@
           row.appendChild(cb);
         } else if (PRINT.on) { row.appendChild(el('span')); }
         var main = el('div', 'smain'); main.appendChild(el('div', 'sname', it.c.display));
-        main.appendChild(el('div', 'ssub' + (it.error ? ' err' : ''), it.error || (it.status === 'declined' ? 'Patient declined' : (it.method || 'Recorded without a method'))));
+        main.appendChild(el('div', 'ssub' + (it.error ? ' err' : ''), it.error || (it.status === 'declined' ? 'Patient declined' : (realMethod(it.method) || 'Recorded without a method'))));
         row.appendChild(main); row.appendChild(el('span', 'pill ' + state[0], state[1]));
         list.appendChild(row);
       });
@@ -2495,7 +2676,8 @@
         var it = todo[k++];
         var declined = it.status === 'declined';
         // Signed on this device: the answers given on the signing screen go with it.
-        var payload = basePayload(it.c, it.method, S, (it.method !== 'Written' || it.status === 'signed') ? it.answers : {});
+        var payload = basePayload(it.c, realMethod(it.method), S, (!isWritten(it.method) || it.status === 'signed') ? it.answers : {});
+        if (isDocItem(it) && !declined) payload.document_pdf = it.doc;
         if (declined) { var rsn = reasonByKey(it.reason || ''); payload.reason_system = rsn ? rsn.system : ''; payload.reason_code = rsn ? rsn.code : ''; payload.reason_display = rsn ? rsn.display : ''; }
         if (it.status === 'signed') {
           payload.signature = { image: it.sig, signed_with: it.signedWith, entered_name: it.entered, name_kept: !!it.nameKept,
@@ -2503,7 +2685,7 @@
             signed_date: (it.signedAt || {}).date || localDateISO(), signed_time: (it.signedAt || {}).time || localTimeStr(), signed_tz: (it.signedAt || {}).tz || localTZ() };
         }
         postJSON(declined ? DECLINE_URL : COLLECT_URL, payload).then(function (data) {
-          if (data && data.ok) { it.recorded = true; it.error = ''; it.preview = data.preview || {}; afterRecorded(it.idx, it.preview, declined); }
+          if (data && data.ok) { it.recorded = true; it.error = ''; it.preview = data.preview || {}; afterRecorded(it.idx, it.preview, declined, data.consents); }
           else it.error = (data && data.error) || 'Could not record this consent.';
           REC.done++; next();
         }).catch(function () { it.error = 'Could not reach the server. Please try again.'; REC.done++; next(); });
@@ -2514,7 +2696,10 @@
       if (S.items.some(function (it) { return it.error; })) return;   // title and Back to Review already shown
       var recorded = S.items.filter(function (it) { return it.recorded && it.status !== 'declined'; });
       var declined = S.items.filter(function (it) { return it.recorded && it.status === 'declined'; }).length;
-      var still = S.items.filter(isOpen).length;
+      // A required consent declined for a reason the practice keeps red is still due.
+      var still = S.items.filter(function (it) {
+        return isOpen(it) || (it.recorded && it.status === 'declined' && it.preview && it.preview.keeps_due);
+      }).length;
       if (S.single && recorded.length === 1) { showReceipt(RECORDS[0]); return; }
       $('bDoneTitle').textContent = recorded.length
         ? (S.single ? 'Consent Recorded' : (recorded.length === 1 ? '1 Consent Recorded' : recorded.length + ' Consents Recorded'))
@@ -2535,7 +2720,10 @@
       rec = rec || {};
       var dec = rec.status === 'declined';
       document.querySelector('#doneView h1').textContent = dec ? (rec.ineligible ? 'Marked Ineligible' : 'Consent Declined') : 'Consent Recorded';
-      document.querySelector('#doneView .done-subline').textContent = dec ? "Saved to the patient's chart. The consent no longer shows as needed." : "The consent is saved to the patient's chart.";
+      // A decline the practice keeps red is still needed, so the subline says so.
+      document.querySelector('#doneView .done-subline').textContent = !dec ? "The consent is saved to the patient's chart."
+        : rec.keeps_due ? "Saved to the patient's chart. The consent still shows as needed."
+        : "Saved to the patient's chart. The consent no longer shows as needed.";
       document.querySelector('#doneView .badge').classList.toggle('muted', dec);
       var box = $('doneReceipt'); box.innerHTML = '';
       var hd = el('div', 'receipt-hd');
@@ -2626,10 +2814,44 @@
     });
     $('viewerX').addEventListener('click', function () { clearViewer(); closeModal(); });
     $('hubX').addEventListener('click', function () { stopCamera(); closeModal(); });
+
+    /* ---------- CLOSE (X) ON EVERY SCREEN ---------- */
+    // The list, the done screens and the viewer close at once. Anywhere else, closing
+    // loses what was entered, so the X asks first.
+    function recordingNow() { return !!(REC && REC.done < REC.todo.length); }
+    // After a run where some consents failed, their signatures and pages are still here
+    // for Back to Review, so closing asks first.
+    function failedUnrecorded() { return !!(S && S.items && S.items.some(function (it) { return it.error && !it.recorded; })); }
+    function closeNow() { $('cfm').classList.add('hidden'); stopCamera(); clearViewer(); closeModal(); }
+    function askClose() {
+      var v = document.querySelector('.view.active'), id = v ? v.id : '';
+      var during = id === 'bdoneView' && recordingNow();
+      var failed = id === 'bdoneView' && !during && failedUnrecorded();
+      if (id === 'hubView' || id === 'viewerView' || id === 'doneView' || (id === 'bdoneView' && !during && !failed)) { closeNow(); return; }
+      $('cfmTitle').textContent = during ? 'Close before recording finishes?' : 'Close without recording?';
+      $('cfmText').textContent = during || failed ? 'Consents not yet recorded are not saved.' : 'Answers, pages, and signatures entered here are not saved.';
+      $('cfm').classList.remove('hidden'); $('cfmKeep').focus();
+    }
+    $('cfmKeep').addEventListener('click', function () { $('cfm').classList.add('hidden'); });
+    $('cfmClose').addEventListener('click', closeNow);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('cfm').classList.contains('hidden')) $('cfm').classList.add('hidden'); });
+    // No X on the screens the signer holds: one tap there could discard every signature
+    // in the session. The signer can Skip through to the hand-back screen, and staff
+    // close from there on.
+    var SIGNER_HELD = { bsignView: true, bhandbackView: true };
+    Array.prototype.forEach.call(document.querySelectorAll('.view'), function (v) {
+      if (v.querySelector('.iconx') || SIGNER_HELD[v.id]) return;
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'iconx viewx'; b.setAttribute('aria-label', 'Close');
+      b.innerHTML = $('hubX').innerHTML;
+      b.addEventListener('click', askClose);
+      var row = v.querySelector('.titlerow');
+      if (row) row.appendChild(b); else { b.classList.add('pinned'); v.appendChild(b); }
+    });
     $('doneClose').addEventListener('click', closeModal);
     $('doneBack').addEventListener('click', function () { renderHub(); show('hub'); });
 
     renderHub(); show('hub');
+    window.__pickerReady = true;
   </script>
 </body>
 </html>

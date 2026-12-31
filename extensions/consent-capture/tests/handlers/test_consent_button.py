@@ -55,8 +55,17 @@ class TestNeedsAny:
     def test_false_when_empty(self):
         assert needs_any([]) is False
 
-    def test_declined_required_consent_is_not_due(self):
-        declined = dict(_item("a", False), status="declined")
+    def test_declined_kept_red_stays_due(self):
+        # The practice keeps this reason red: providers still need to get consent another way.
+        declined = dict(_item("a", False), status="declined", reason="Refused", keeps_due=True)
+        assert needs_any([declined]) is True
+
+    def test_declined_not_kept_red_is_not_due(self):
+        declined = dict(_item("a", False), status="declined", reason="Refused", keeps_due=False)
+        assert needs_any([declined]) is False
+
+    def test_declined_optional_consent_is_not_due(self):
+        declined = dict(_item("a", False, required=False), status="declined", keeps_due=True)
         assert needs_any([declined]) is False
 
 

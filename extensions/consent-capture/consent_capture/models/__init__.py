@@ -182,6 +182,12 @@ class ConsentPracticeSettings(CustomModel):
     decline_reasons_set = BooleanField(default=False)
     decline_reasons = JSONField(default=list)
 
+    # Rejection codings that keep a declined required consent due (the red button
+    # and the banner stay on), as [{system, code, display}]. Empty by default, so
+    # every decline clears them until a practice checks a reason. Ineligible is
+    # never kept. Rows written before the field existed read as None (empty).
+    keep_red_reasons = JSONField(default=list)
+
     updated_at = DateTimeField(auto_now=True)
 
     class Meta:

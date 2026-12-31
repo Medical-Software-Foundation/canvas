@@ -73,17 +73,23 @@ from consent_capture.questions import evaluate_answers, normalize_questions
 from consent_capture.service import (
     allowed_decline_reasons,
     clean_decline_reasons,
+    clean_keep_red_reasons,
     clean_practice_settings,
+    consent_statuses,
+    decline_keeps_due,
     decline_options,
     definition_by_code,
     expiration_date_for,
     is_consent_admin,
     is_ineligible_display,
+    keep_red_from_codings,
     normalize_staff_id,
-    reason_key,
     patients_missing_required,
+    pending_decision,
     practice_settings,
+    reason_key,
     save_decline_reasons,
+    save_keep_red_reasons,
     save_practice_settings,
     signature_label,
 )
@@ -364,6 +370,29 @@ def _fhir_access_token(fumage_url, client_id, client_secret):
     return (resp.json() or {}).get("access_token", "")
 
 
+def _statuses_after(patient_id, pending, keep_red=None):
+    """Every consent's status after a recording, for the window. Best-effort: the
+    consent may already be written, so a failure here sends none rather than
+    reporting a recorded consent as failed."""
+    try:
+        return consent_statuses(patient_id, pending, keep_red)
+    except Exception as exc:  # noqa: BLE001 - never fail a recording over its follow-up
+        log.error(
+            "ConsentApi: could not read consent statuses for patient %s (%s)"
+            % (patient_id, exc.__class__.__name__)
+        )
+        return []
+
+
+def _record_date(today):
+    """The recording's date from the browser's local day, or the server's day when it
+    can't be read."""
+    try:
+        return date.fromisoformat(today)
+    except (TypeError, ValueError):
+        return datetime.now(timezone.utc).date()
+
+
 def _decline_date(today, patient_id, definition):
     """Validate a decline's date. Returns ``(date, error)``.
 
@@ -573,7 +602,7 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                 body = getattr(response, "text", "") or ""
                 log.error(
                     "ConsentApi: FHIR Consent create failed (HTTP %s, %s, %d-character "
-                    "response) for patient %s" % (status, type(exc).__name__, len(body), patient_id)
+                    "response) for patient %s" % (status, exc.__class__.__name__, len(body), patient_id)
                 )
                 return [
                     _error(
@@ -851,6 +880,7 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
             extra=extra,
         )
 
+        expiration_date = expiration_date_for(definition.system, definition.code, today)
         return [
             JSONResponse(
                 {
@@ -865,9 +895,7 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                         "collected_by": ctx["staff_name"],
                         "capacity_statement": ctx["capacity_statement"],
                         "date": today,
-                        "expiration_date": expiration_date_for(
-                            definition.system, definition.code, today
-                        ),
+                        "expiration_date": expiration_date,
                         "time": ctx["time_display"],
                         "pdf": bool(pdf_b64),
                         "pages": doc_pages,
@@ -875,6 +903,14 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                             bool(device), device["signed_with"] if device else ""
                         ),
                     },
+                    # Every consent's status after this one, which can settle an
+                    # equivalent.
+                    "consents": _statuses_after(
+                        patient_id,
+                        pending_decision(
+                            definition, _record_date(today), expiration_date=expiration_date
+                        ),
+                    ),
                 },
                 status_code=HTTPStatus.OK,
             )
@@ -884,8 +920,8 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
     def decline(self) -> list[Response | Effect]:
         """Record that the patient declined a consent, or isn't eligible for it: a
         rejected consent with its rejection coding and a generated PDF stating the
-        outcome. Canvas treats it as asked and answered, so it clears the red button
-        and the chart banner.
+        outcome. It clears the red button and the chart banner unless the consent is
+        required and the reason is one the practice keeps red.
 
         Recorded with Canvas's RecordPatientConsent effect, which, unlike the FHIR
         API, stores the rejection reason on the consent. ``reason_system`` /
@@ -929,6 +965,29 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
             return [_error(coding_error)]
 
         ineligible = reason is not None and is_ineligible_display(reason["display"])
+        # Read before the decline is written, with the decline counted as the newest:
+        # every consent's status (a decline can reopen or settle an equivalent), and
+        # whether this one stays due, by the button's rule.
+        keep_red = keep_red_from_codings(options["codings"])
+        expiration_date = expiration_date_for(definition.system, definition.code, today)
+        statuses = _statuses_after(
+            patient_id,
+            pending_decision(
+                definition, decided_on, declined=True, reason=reason,
+                expiration_date=expiration_date,
+            ),
+            keep_red,
+        )
+        mine = next(
+            (st for st in statuses
+             if st.get("code") == definition.code
+             and (st.get("system") or "") == (definition.system or "")),
+            None,
+        )
+        keeps_due = (
+            bool(mine.get("keeps_due")) if mine is not None
+            else decline_keeps_due(patient_id, definition, reason, decided_on, keep_red)
+        )
         outcome = "Ineligible" if ineligible else "Declined"
         # Nobody declined an Ineligible consent: no party and no capacity statement.
         consented_by = "" if ineligible else ctx["consented_by"]
@@ -1025,15 +1084,19 @@ class ConsentApi(StaffSessionAuthMixin, SimpleAPI):
                         "method": "",
                         "collected_by": ctx["staff_name"],
                         "date": today,
-                        "expiration_date": expiration_date_for(
-                            definition.system, definition.code, today
-                        ),
+                        "expiration_date": expiration_date,
                         "declined": True,
                         "pages": pages,
                         "pdf": True,
                         "reason": reason["display"] if reason else "",
                         "ineligible": ineligible,
+                        # Still due: the button stays red and the banner stays on.
+                        # The same rule as the button, across equivalent consents.
+                        "keeps_due": keeps_due,
                     },
+                    # Every consent's status after this decline, which can settle or
+                    # reopen an equivalent.
+                    "consents": statuses,
                 },
                 status_code=HTTPStatus.OK,
             ),
@@ -1561,10 +1624,13 @@ class ConsentAdminApi(StaffSessionAuthMixin, SimpleAPI):
         reasons = clean_decline_reasons(body.get("decline_reasons"))
         if reasons is not None:
             save_decline_reasons(reasons)
+        keep_red = clean_keep_red_reasons(body.get("keep_red_reasons"))
+        if keep_red is not None:
+            save_keep_red_reasons(keep_red)
         staff_id = self.request.headers.get("canvas-logged-in-user-id", "")
         log.info(
-            "ConsentAdminApi: practice settings saved by staff %s: %s, decline reasons %s"
-            % (staff_id or "unknown", saved, reasons)
+            "ConsentAdminApi: practice settings saved by staff %s: %s, decline reasons %s,"
+            " keep red %s" % (staff_id or "unknown", saved, reasons, keep_red)
         )
         return [
             JSONResponse(

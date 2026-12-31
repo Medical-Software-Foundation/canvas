@@ -38,7 +38,7 @@ def needs_any(items):
     (never recorded, or expired). Optional consents do not surface the button —
     it mirrors the hub's "Required" (due) section, so the red button means
     "a required consent is missing" rather than "some optional consent is unfilled".
-    A declined consent has been asked and answered, so it doesn't count as missing."""
+    A declined consent stays due only when the practice keeps its reason red."""
     return any(is_required_and_due(item) for item in items)
 
 
